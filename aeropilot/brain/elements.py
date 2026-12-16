@@ -101,6 +101,11 @@ class ElementStore:
     def __init__(self) -> None:
         self.latest: ElementTable | None = None
 
+    @property
+    def current(self) -> ElementTable | None:
+        """Backwards-compatible alias for `latest`."""
+        return self.latest
+
     def receive(self, payload: dict[str, Any]) -> ElementTable:
         """Ingest an ax.elements payload, strictly excluding password/secure fields."""
         table_id = str(payload.get("table", f"t_{int(time.time() * 1000)}"))

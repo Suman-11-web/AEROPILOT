@@ -1,24 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// AEROPILOT independent dark macOS visual design system.
-/// Deep obsidian/graphite surfaces with restrained emerald, cobalt, amber, and crimson accents.
+/// AEROPILOT native macOS dark design system (v3.0).
+/// Deep obsidian/graphite backgrounds, subtle elevated surfaces, restrained hairline borders,
+/// emerald/cyan for assistant activity, blue for navigation & primary actions, crimson for emergency only.
 enum AeroPalette {
-    static let bg = Color(red: 0.043, green: 0.051, blue: 0.071)           // #0B0D12
-    static let surface = Color(red: 0.075, green: 0.086, blue: 0.118)      // #13161E
-    static let elevated = Color(red: 0.102, green: 0.118, blue: 0.161)     // #1A1E29
-    static let border = Color.white.opacity(0.08)
-    static let borderStrong = Color.white.opacity(0.16)
+    static let bg = Color(red: 0.039, green: 0.047, blue: 0.063)           // #0A0C10 Obsidian
+    static let sidebar = Color(red: 0.051, green: 0.059, blue: 0.078)      // #0D0F14 Graphite Sidebar
+    static let surface = Color(red: 0.071, green: 0.082, blue: 0.110)      // #12151C Surface
+    static let elevated = Color(red: 0.098, green: 0.114, blue: 0.149)     // #191D26 Elevated
+    static let border = Color.white.opacity(0.07)
+    static let borderStrong = Color.white.opacity(0.14)
 
-    static let ink = Color(red: 0.95, green: 0.96, blue: 0.98)
-    static let ink2 = Color(red: 0.62, green: 0.66, blue: 0.74)
-    static let ink3 = Color(red: 0.42, green: 0.46, blue: 0.54)
+    static let ink = Color(red: 0.949, green: 0.961, blue: 0.980)
+    static let ink2 = Color(red: 0.635, green: 0.675, blue: 0.745)
+    static let ink3 = Color(red: 0.431, green: 0.471, blue: 0.545)
 
-    static let emerald = Color(red: 0.063, green: 0.725, blue: 0.506)      // #10B981
-    static let cobalt = Color(red: 0.231, green: 0.510, blue: 0.965)       // #3B82F6
-    static let cyan = Color(red: 0.024, green: 0.714, blue: 0.831)         // #06B6D4
-    static let amber = Color(red: 0.961, green: 0.620, blue: 0.043)        // #F59E0B
-    static let crimson = Color(red: 0.937, green: 0.267, blue: 0.267)      // #EF4444
+    static let emerald = Color(red: 0.063, green: 0.725, blue: 0.506)      // #10B981 Assistant Active
+    static let cyan = Color(red: 0.024, green: 0.714, blue: 0.831)         // #06B6D4 Screen / Vision
+    static let cobalt = Color(red: 0.231, green: 0.510, blue: 0.965)       // #3B82F6 Primary Action / Nav
+    static let amber = Color(red: 0.961, green: 0.620, blue: 0.043)        // #F59E0B Caution / Live Drive
+    static let crimson = Color(red: 0.937, green: 0.267, blue: 0.267)      // #EF4444 Emergency / Destructive
 }
 
 enum AeroMode: String, CaseIterable, Identifiable {
@@ -40,10 +42,10 @@ enum AeroMode: String, CaseIterable, Identifiable {
 
     var shortNote: String {
         switch self {
-        case .dryRun: return "Simulates plans & safety checks with zero OS input."
-        case .guide: return "Highlights & annotates targets on screen; you stay in control."
+        case .dryRun: return "Simulates plans and safety checks with zero OS input."
+        case .guide: return "Highlights targets on screen while you remain in full control."
         case .background: return "Acts via macOS Accessibility without moving your cursor."
-        case .drive: return "Live mouse & keyboard control. Press Esc twice to halt."
+        case .drive: return "Full mouse and keyboard control. Press Esc twice to halt."
         }
     }
 
@@ -51,7 +53,7 @@ enum AeroMode: String, CaseIterable, Identifiable {
         switch self {
         case .dryRun: return "shield.lefthalf.filled"
         case .guide: return "scope"
-        case .background: return "square.stack.3d.up.fill"
+        case .background: return "square.stack.3d.up"
         case .drive: return "bolt.fill"
         }
     }
@@ -66,7 +68,7 @@ enum AeroMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Original geometric AEROPILOT wing-compass emblem (independent vector identity).
+/// Original geometric AEROPILOT wing-compass emblem.
 struct AeroPilotEmblem: View {
     var size: CGFloat = 20
     var active: Bool = false
@@ -74,23 +76,15 @@ struct AeroPilotEmblem: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: active
-                            ? [AeroPalette.emerald.opacity(0.28), AeroPalette.cobalt.opacity(0.22)]
-                            : [AeroPalette.elevated, AeroPalette.surface],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(active ? AeroPalette.emerald.opacity(0.18) : AeroPalette.elevated)
                 .overlay(
                     RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                        .stroke(active ? AeroPalette.emerald.opacity(0.75) : AeroPalette.borderStrong, lineWidth: 1)
+                        .stroke(active ? AeroPalette.emerald.opacity(0.55) : AeroPalette.borderStrong, lineWidth: 1)
                 )
 
             Path { path in
-                let w = size * 0.56
-                let h = size * 0.56
+                let w = size * 0.54
+                let h = size * 0.54
                 let ox = (size - w) / 2
                 let oy = (size - h) / 2
                 path.move(to: CGPoint(x: ox + w * 0.5, y: oy))
@@ -132,7 +126,7 @@ enum AeroMenuBarIcon {
 }
 
 struct AeroCardModifier: ViewModifier {
-    var padding: CGFloat = 14
+    var padding: CGFloat = 16
     func body(content: Content) -> some View {
         content
             .padding(padding)
@@ -148,8 +142,80 @@ struct AeroCardModifier: ViewModifier {
 }
 
 extension View {
-    func aeroCard(padding: CGFloat = 14) -> some View {
+    func aeroCard(padding: CGFloat = 16) -> some View {
         modifier(AeroCardModifier(padding: padding))
+    }
+}
+
+struct AeroStatusPill: View {
+    let text: String
+    let color: Color
+    var dot: Bool = true
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if dot {
+                Circle().fill(color).frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
+struct AeroSectionHeader: View {
+    let title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(AeroPalette.ink)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AeroPalette.ink2)
+            }
+        }
+    }
+}
+
+struct AeroEmptyState: View {
+    let icon: String
+    let title: String
+    let message: String
+    var actionLabel: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(AeroPalette.ink3)
+            Text(title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(AeroPalette.ink)
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(AeroPalette.ink2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            if let actionLabel, let action {
+                Button(actionLabel, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .tint(AeroPalette.cobalt)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .aeroCard()
     }
 }
 
@@ -162,29 +228,29 @@ struct AeroModePicker: View {
             ForEach(AeroMode.allCases) { item in
                 let selected = mode == item
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
                         mode = item
                     }
                     onSelect?(item)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                         Text(item.title)
-                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                             .lineLimit(1)
                     }
                     .foregroundStyle(selected ? AeroPalette.ink : AeroPalette.ink2)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
                     .frame(maxWidth: .infinity)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(selected ? item.accent.opacity(0.22) : Color.clear)
+                            .fill(selected ? item.accent.opacity(0.18) : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(selected ? item.accent.opacity(0.65) : Color.clear, lineWidth: 1)
+                            .stroke(selected ? item.accent.opacity(0.55) : Color.clear, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -202,7 +268,57 @@ struct AeroModePicker: View {
     }
 }
 
-/// Six-clock latency breakdown bar (Obs / Net / Inf / Line / Disp / App).
+/// Large centered animated orb for the Voice & Assistant studio experience.
+struct AeroVoiceOrb: View {
+    let phase: AeroVoicePhase
+    let level: Double
+    let isListening: Bool
+
+    private var primaryColor: Color {
+        switch phase {
+        case .listening: return AeroPalette.emerald
+        case .learning, .safety, .executing: return AeroPalette.cobalt
+        case .speaking: return AeroPalette.cyan
+        case .error: return AeroPalette.crimson
+        default: return isListening ? AeroPalette.emerald : AeroPalette.ink3
+        }
+    }
+
+    var body: some View {
+        let active = isListening || phase != .idle
+        let scaleBoost = 1.0 + min(0.16, max(0.0, level * 0.22))
+        let outerScale = active ? (1.02 + min(0.08, level * 0.12)) : 0.98
+        ZStack {
+            Circle()
+                .stroke(primaryColor.opacity(active ? 0.24 : 0.08), lineWidth: 1.5)
+                .frame(width: 158, height: 158)
+                .scaleEffect(outerScale)
+                .animation(.easeOut(duration: 0.16), value: level)
+
+            Circle()
+                .fill(primaryColor.opacity(active ? 0.14 : 0.06))
+                .frame(width: 124, height: 124)
+                .scaleEffect(scaleBoost)
+                .animation(.easeOut(duration: 0.12), value: level)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [primaryColor.opacity(0.85), primaryColor.opacity(0.28), AeroPalette.surface],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 56
+                    )
+                )
+                .frame(width: 96, height: 96)
+                .overlay(Circle().stroke(primaryColor.opacity(0.65), lineWidth: 1.2))
+
+            AeroPilotEmblem(size: 34, active: active)
+        }
+    }
+}
+
+/// Six-clock latency breakdown bar (Obs / Net / Inf / Disp / App).
 struct SixClockBar: View {
     let obs: Double
     let net: Double
@@ -222,7 +338,7 @@ struct SixClockBar: View {
                 segment(app / total * w, AeroPalette.amber)
             }
         }
-        .frame(height: 8)
+        .frame(height: 6)
         .clipShape(Capsule())
         .background(Capsule().fill(AeroPalette.bg))
     }

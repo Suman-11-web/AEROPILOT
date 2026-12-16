@@ -417,6 +417,22 @@ class TestFreefallParity(unittest.TestCase):
         body = resp.json()
         self.assertIn("found", body)
 
+        # Regression test: non-instant task with populated ElementStore must not raise AttributeError
+        brain.ingest_ax_tree(
+            [{"role": "AXButton", "title": "Compose", "x": 100, "y": 140, "w": 80, "h": 32}],
+            app_name="Google Chrome",
+            frame_seq=1,
+        )
+        self.assertIsNotNone(brain.elements.latest)
+        self.assertIs(brain.elements.current, brain.elements.latest)
+        task, stream = brain.stream_task("summarize the open document and save it", mode="dry_run")
+        _ = list(stream)
+        saved = brain.tasks.get_task(task.task_id)
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertNotEqual(saved.get("status"), "failed")
+        self.assertNotIn("has no attribute 'current'", str(saved.get("error", "")))
+
 
 if __name__ == "__main__":
     unittest.main()

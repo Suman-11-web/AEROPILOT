@@ -22,6 +22,7 @@ final class ScreenStreamer {
     var maxWidth: Int = 1280
     var fps: Double = 1.5
     var onStatusChange: ((String) -> Void)?
+    var onPreviewImage: ((NSImage) -> Void)?
     var authTokenProvider: (() -> String)?
 
     private var timer: Timer?
@@ -194,8 +195,16 @@ final class ScreenStreamer {
         do {
             let (jpegData, targetW, targetH, logicalW, logicalH, scale, activeAppName, activeBundle) = try await captureJPEGPayload()
 
+            if let previewImg = NSImage(data: jpegData) {
+                onPreviewImage?(previewImg)
+            }
+
             if excludedBundleIDs.contains(activeBundle) {
-                onStatusChange?("Paused: excluded sensitive app (\(activeAppName))")
+                if activeBundle == "in.thesuman.aeropilot" {
+                    onStatusChange?("Self-excluded: AEROPILOT hides its own window from capture for privacy")
+                } else {
+                    onStatusChange?("Paused: excluded sensitive app (\(activeAppName))")
+                }
                 return
             }
 

@@ -26,6 +26,8 @@ struct AeroTaskRecord: Identifiable {
     var summary: String
     let startedAt: Date
     var steps: [AeroStepRecord]
+    var durationMs: Double = 0
+    var errorSummary: String = ""
 }
 
 struct AeroAXElement: Identifiable {
@@ -52,31 +54,47 @@ struct AeroDiagnosticEntry: Identifiable {
     let message: String
 }
 
+enum StudioTabSection: String {
+    case main = "MAIN"
+    case configuration = "CONFIGURATION"
+}
+
 enum StudioTab: String, CaseIterable, Identifiable {
     case dashboard = "Dashboard"
     case activity = "Live Activity"
-    case observation = "Observation"
-    case execution = "Execution"
-    case voice = "Voice"
+    case observation = "Screen & Observation"
+    case execution = "Tasks & Execution"
+    case voice = "Voice & Assistant"
     case history = "History"
-    case permissions = "Settings"
-    case providers = "AI Providers"
-    case mcp = "MCP Tools"
+    case providers = "AI & Models"
+    case mcp = "Integrations & MCP"
+    case permissions = "Privacy & Permissions"
+    case settings = "Settings"
     case diagnostics = "Diagnostics"
 
     var id: String { rawValue }
 
+    var section: StudioTabSection {
+        switch self {
+        case .dashboard, .activity, .observation, .execution, .voice, .history:
+            return .main
+        case .providers, .mcp, .permissions, .settings, .diagnostics:
+            return .configuration
+        }
+    }
+
     var icon: String {
         switch self {
-        case .dashboard: return "square.grid.2x2.fill"
+        case .dashboard: return "square.grid.2x2"
         case .activity: return "waveform.path.ecg"
         case .observation: return "display"
-        case .execution: return "play.rectangle.fill"
-        case .voice: return "mic.fill"
+        case .execution: return "play.rectangle"
+        case .voice: return "waveform.circle"
         case .history: return "clock.arrow.circlepath"
-        case .permissions: return "gearshape.fill"
-        case .providers: return "cpu.fill"
-        case .mcp: return "puzzlepiece.extension.fill"
+        case .providers: return "cpu"
+        case .mcp: return "puzzlepiece.extension"
+        case .permissions: return "hand.raised"
+        case .settings: return "gearshape"
         case .diagnostics: return "stethoscope"
         }
     }
@@ -114,15 +132,22 @@ final class AeroAppState: ObservableObject {
     @Published var selectedTab: StudioTab = .dashboard
     @Published var commandDraft: String = ""
     @Published var historyQuery: String = ""
+    @Published var historyFilter: String = "all" // all | completed | failed
+    @Published var historyError: String? = nil
+    @Published var isLoadingHistory: Bool = false
+    @Published var expandedTaskIDs: Set<String> = []
+    @Published var showAdvancedCloud: Bool = false
+    @Published var showLiveDriveNotice: Bool = false
     @Published var selectedTaskID: String? = nil
     @Published var latestAnswer: String? = nil
-    @Published var statusLabel: String = "Listening"
+    @Published var statusLabel: String = "Ready"
     @Published var connectionStatus: String = "Connecting..."
     @Published var isConnected: Bool = false
     @Published var latencyMs: Int? = nil
 
-    // Operational modes & switches
-    @Published var mode: AeroMode = .drive
+    // Operational modes & switches (Safe default: Guide mode, never Live Drive on startup)
+    @Published var mode: AeroMode = .guide
+    @Published var defaultSafeMode: AeroMode = .guide
     @Published var liveModeOn: Bool = false
     @Published var isStreamingScreen: Bool = false
     @Published var isListeningVoice: Bool = false
@@ -134,12 +159,42 @@ final class AeroAppState: ObservableObject {
     @Published var cursorEnabled: Bool = true
     @Published var confirmationsEnabled: Bool = true
     @Published var speakReplies: Bool = true
+    @Published var launchAtLogin: Bool = false
+    @Published var notificationsEnabled: Bool = true
 
-    // Cloud & model configuration (API key stays strictly server-side on AWS EC2)
+    // Screen observation preview & display selection
+    @Published var screenPreviewImage: NSImage? = nil
+    @Published var availableDisplays: [String] = []
+    @Published var selectedDisplayIndex: Int = 0
+
+    // Live activity controls
+    @Published var isTaskPaused: Bool = false
+    @Published var redirectDraft: String = ""
+
+    // Cloud & model configuration (API key stays strictly server-side)
     @Published var backendMode: BrainBackendMode = .local
     @Published var cloudURL: String = ""
     @Published var deviceToken: String = ""
     @Published var selectedModel: String = "gemini-2.5-flash"
+    @Published var deploymentProvider: String = "AWS EC2"
+    @Published var cloudRegion: String = "ap-south-1"
+    @Published var isTestingConnection: Bool = false
+    @Published var connectionTestMessage: String? = nil
+
+    // Integrations & MCP tool states
+    static let allMCPToolNames: [String] = [
+        "aeropilot_observe",
+        "aeropilot_act",
+        "aeropilot_start_task",
+        "aeropilot_list_tasks",
+        "aeropilot_stop",
+        "aeropilot_set_mode",
+        "aeropilot_health",
+        "aeropilot_routines",
+        "aeropilot_app_notes"
+    ]
+    @Published var mcpEnabledTools: Set<String> = Set(allMCPToolNames)
+    @Published var mcpError: String? = nil
 
     // Live data feeds
     @Published var activeTask: AeroTaskRecord? = nil
@@ -152,15 +207,24 @@ final class AeroAppState: ObservableObject {
     @Published var learningProgress: Double = 0.0
     @Published var detectedIntentBadge: String = "On-Device Apple Speech · Ready"
     @Published var audioSpectrum: [Double] = Array(repeating: 0.14, count: 20)
-    @Published var lastFrameSummary: String = "No frame captured yet"
+    @Published var lastFrameSummary: String = "Capture paused · AEROPILOT self-excludes its own window"
     @Published var diagnostics: [AeroDiagnosticEntry] = []
     private var overlayDismissWork: DispatchWorkItem?
     private var pendingBrowserOfferApp: String? = nil
+    private var hasLoadedInitialHistory: Bool = false
 
     // Permissions
     @Published var hasScreenPermission: Bool = false
     @Published var hasAccessibilityPermission: Bool = false
     @Published var hasMicPermission: Bool = false
+
+    // Real persisted counts (never fabricated)
+    var completedTasksCount: Int {
+        tasks.filter { $0.status == "completed" || $0.status == "done" }.count
+    }
+    var failedTasksCount: Int {
+        tasks.filter { $0.status == "failed" || $0.status == "error" || $0.status == "stopped" }.count
+    }
 
     // Callbacks into AppDelegate for window management
     var onOpenStudio: ((StudioTab) -> Void)?
@@ -175,11 +239,13 @@ final class AeroAppState: ObservableObject {
         loadSavedSettings()
         synth.delegate = speechProxy
         wireCallbacks()
+        refreshDisplays()
         refreshPermissions()
-        log("INFO", "AeroPilot initialized in Live Drive mode (SafetyGate + Esc×2 active)")
+        log("INFO", "AeroPilot Studio initialized in \(mode.title) mode (SafetyGate + Esc×2 active)")
     }
 
     func loadSavedSettings() {
+        let defaults = UserDefaults.standard
         let savedBackend = KeychainStore.load(for: "backend_mode")
         backendMode = (savedBackend == "ec2") ? .cloudEC2 : .local
         cloudURL = KeychainStore.load(for: "cloud_ec2_url")
@@ -187,9 +253,65 @@ final class AeroAppState: ObservableObject {
         let savedModel = KeychainStore.load(for: "gemini_model")
         selectedModel = savedModel.isEmpty ? "gemini-2.5-flash" : savedModel
 
+        if let savedSafeMode = defaults.string(forKey: "aeropilot_default_safe_mode"),
+           let parsed = AeroMode(rawValue: savedSafeMode),
+           parsed == .dryRun || parsed == .guide {
+            defaultSafeMode = parsed
+        } else {
+            defaultSafeMode = .guide
+        }
+        mode = defaultSafeMode
+
+        if defaults.object(forKey: "aeropilot_speak_replies") != nil {
+            speakReplies = defaults.bool(forKey: "aeropilot_speak_replies")
+        }
+        if defaults.object(forKey: "aeropilot_confirmations") != nil {
+            confirmationsEnabled = defaults.bool(forKey: "aeropilot_confirmations")
+        }
+        if defaults.object(forKey: "aeropilot_drawing") != nil {
+            drawingEnabled = defaults.bool(forKey: "aeropilot_drawing")
+        }
+        if defaults.object(forKey: "aeropilot_cursor") != nil {
+            cursorEnabled = defaults.bool(forKey: "aeropilot_cursor")
+        }
+        launchAtLogin = defaults.bool(forKey: "aeropilot_launch_at_login")
+        if defaults.object(forKey: "aeropilot_notifications") != nil {
+            notificationsEnabled = defaults.bool(forKey: "aeropilot_notifications")
+        }
+        if let savedRegion = defaults.string(forKey: "aeropilot_cloud_region"), !savedRegion.isEmpty {
+            cloudRegion = savedRegion
+        }
+        if let savedMCP = defaults.stringArray(forKey: "aeropilot_mcp_enabled_tools") {
+            mcpEnabledTools = Set(savedMCP)
+        }
+
         cloudClient.backendMode = backendMode
         cloudClient.cloudBaseURL = cloudURL
         cloudClient.deviceToken = deviceToken
+    }
+
+    func saveAppPreferences() {
+        let defaults = UserDefaults.standard
+        defaults.set(defaultSafeMode.rawValue, forKey: "aeropilot_default_safe_mode")
+        defaults.set(speakReplies, forKey: "aeropilot_speak_replies")
+        defaults.set(confirmationsEnabled, forKey: "aeropilot_confirmations")
+        defaults.set(drawingEnabled, forKey: "aeropilot_drawing")
+        defaults.set(cursorEnabled, forKey: "aeropilot_cursor")
+        defaults.set(launchAtLogin, forKey: "aeropilot_launch_at_login")
+        defaults.set(notificationsEnabled, forKey: "aeropilot_notifications")
+        defaults.set(cloudRegion, forKey: "aeropilot_cloud_region")
+        defaults.set(Array(mcpEnabledTools), forKey: "aeropilot_mcp_enabled_tools")
+        log("INFO", "Saved application preferences")
+    }
+
+    func toggleMCPTool(_ name: String) {
+        if mcpEnabledTools.contains(name) {
+            mcpEnabledTools.remove(name)
+        } else {
+            mcpEnabledTools.insert(name)
+        }
+        UserDefaults.standard.set(Array(mcpEnabledTools), forKey: "aeropilot_mcp_enabled_tools")
+        log("INFO", "MCP tool \(name) \(mcpEnabledTools.contains(name) ? "enabled" : "disabled")")
     }
 
     func saveCloudSettings() {
@@ -197,13 +319,33 @@ final class AeroAppState: ObservableObject {
         KeychainStore.save(apiKey: cloudURL, for: "cloud_ec2_url")
         KeychainStore.save(apiKey: deviceToken, for: "device_auth_token")
         KeychainStore.save(apiKey: selectedModel, for: "gemini_model")
+        UserDefaults.standard.set(cloudRegion, forKey: "aeropilot_cloud_region")
 
         cloudClient.backendMode = backendMode
         cloudClient.cloudBaseURL = cloudURL
         cloudClient.deviceToken = deviceToken
 
-        log("INFO", "Saved Brain configuration (\(backendMode == .cloudEC2 ? "AWS EC2 WSS" : "Localhost"), model: \(selectedModel))")
+        log("INFO", "Saved AI & Brain configuration (\(backendMode == .cloudEC2 ? "Cloud Brain" : "Local Brain"), model: \(selectedModel))")
         reconnectBrain()
+    }
+
+    func testBrainConnection() {
+        isTestingConnection = true
+        connectionTestMessage = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await self.cloudClient.checkHealth()
+            self.isTestingConnection = false
+            if ok {
+                let ms = self.latencyMs.map { "\($0) ms" } ?? "ok"
+                self.connectionTestMessage = "Connected to \(self.backendMode == .cloudEC2 ? "Cloud Brain" : "Local Brain") (\(ms))"
+                self.mcpError = nil
+                self.loadPersistedHistory()
+            } else {
+                self.connectionTestMessage = "Connection failed — verify Brain service or Cloud URL"
+                self.mcpError = "Brain endpoint unreachable. Start Local Brain or check Cloud Brain settings."
+            }
+        }
     }
 
     func reconnectBrain() {
@@ -212,7 +354,10 @@ final class AeroAppState: ObservableObject {
             cloudClient.connectWebSocket()
         } else {
             brainProcess.startIfNeeded()
-            Task { _ = await cloudClient.checkHealth() }
+            Task {
+                let ok = await cloudClient.checkHealth()
+                if ok { await MainActor.run { self.loadPersistedHistory() } }
+            }
         }
     }
 
@@ -221,11 +366,142 @@ final class AeroAppState: ObservableObject {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                _ = await self.cloudClient.checkHealth()
+                let ok = await self.cloudClient.checkHealth()
+                if ok && !self.hasLoadedInitialHistory {
+                    self.loadPersistedHistory()
+                }
                 self.refreshPermissions()
             }
         }
         reconnectBrain()
+    }
+
+    func loadPersistedHistory() {
+        guard !isLoadingHistory else { return }
+        guard let req = cloudClient.authorizedRequest(path: "/api/tasks?limit=50", method: "GET") else {
+            historyError = "Invalid Brain endpoint URL"
+            return
+        }
+        isLoadingHistory = true
+        historyError = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingHistory = false }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200...299).contains(code),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rawTasks = json["tasks"] as? [[String: Any]] else {
+                    self.historyError = "Could not load history (HTTP \(code))"
+                    return
+                }
+                let iso = ISO8601DateFormatter()
+                var loaded: [AeroTaskRecord] = []
+                for item in rawTasks {
+                    let id = (item["task_id"] as? String) ?? (item["id"] as? String) ?? UUID().uuidString
+                    let goal = (item["goal"] as? String) ?? "Untitled task"
+                    let mode = (item["mode"] as? String) ?? "dry_run"
+                    let status = (item["status"] as? String) ?? "completed"
+                    let summary = (item["summary"] as? String) ?? ""
+                    let errText = (item["error"] as? String) ?? (status == "failed" ? summary : "")
+                    var started = Date()
+                    if let ts = item["created_at"] as? Double {
+                        started = Date(timeIntervalSince1970: ts)
+                    } else if let ts = item["started_at"] as? Double {
+                        started = Date(timeIntervalSince1970: ts)
+                    } else if let s = item["created_at"] as? String, let d = iso.date(from: s) {
+                        started = d
+                    }
+                    let durationMs = (item["duration_ms"] as? Double) ?? 0
+                    var stepRecords: [AeroStepRecord] = []
+                    if let rawSteps = item["steps"] as? [[String: Any]] {
+                        for st in rawSteps {
+                            stepRecords.append(AeroStepRecord(
+                                command: (st["command"] as? String) ?? (st["raw_line"] as? String) ?? "step",
+                                verdict: (st["verdict"] as? String) ?? "allow",
+                                status: (st["status"] as? String) ?? "ok",
+                                note: (st["note"] as? String) ?? "",
+                                obsMs: 0, netMs: 0, infMs: 0, dispMs: 0, appMs: 0,
+                                totalMs: (st["duration_ms"] as? Double) ?? 0
+                            ))
+                        }
+                    }
+                    loaded.append(AeroTaskRecord(
+                        id: id,
+                        goal: goal,
+                        mode: mode,
+                        status: status,
+                        summary: summary,
+                        startedAt: started,
+                        steps: stepRecords,
+                        durationMs: durationMs,
+                        errorSummary: errText
+                    ))
+                }
+                let loadedIDs = Set(loaded.map { $0.id })
+                let localOnly = self.tasks.filter { !loadedIDs.contains($0.id) }
+                self.tasks = (localOnly + loaded).sorted { $0.startedAt > $1.startedAt }
+                self.hasLoadedInitialHistory = true
+            } catch {
+                self.historyError = "History unavailable: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func refreshDisplays() {
+        let screens = NSScreen.screens
+        if screens.isEmpty {
+            availableDisplays = ["Main Display"]
+        } else {
+            availableDisplays = screens.enumerated().map { idx, scr in
+                let name = scr.localizedName
+                let w = Int(scr.frame.width)
+                let h = Int(scr.frame.height)
+                return "\(idx + 1). \(name) (\(w)×\(h))"
+            }
+        }
+        if selectedDisplayIndex >= availableDisplays.count { selectedDisplayIndex = 0 }
+    }
+
+    func refreshScreenPreview() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let cg = await self.screenStreamer.captureSingleCGImage() {
+                self.screenPreviewImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                self.hasScreenPermission = true
+            }
+        }
+    }
+
+    func togglePauseTask() {
+        isTaskPaused.toggle()
+        statusLabel = isTaskPaused ? "Paused" : (activeTask != nil ? "Thinking" : "Ready")
+        log("INFO", isTaskPaused ? "Paused active task execution" : "Resumed active task execution")
+    }
+
+    func cancelActiveTask() {
+        guard var running = activeTask else { return }
+        let tid = running.id
+        running.status = "stopped"
+        running.summary = "Cancelled by user"
+        tasks.insert(running, at: 0)
+        activeTask = nil
+        isTaskPaused = false
+        statusLabel = isStreamingScreen ? "Observing" : "Ready"
+        log("WARN", "Cancelled active task \(tid)")
+        Task {
+            guard let req = cloudClient.authorizedRequest(path: "/api/tasks/\(tid)/cancel", method: "POST") else { return }
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    func redirectActiveTask() {
+        let text = redirectDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        redirectDraft = ""
+        if activeTask != nil { cancelActiveTask() }
+        submitCommand(text)
     }
 
     func refreshPermissions() {
@@ -236,6 +512,32 @@ final class AeroAppState: ObservableObject {
         Task { @MainActor [weak self] in
             let live = await ScreenStreamer.verifyLivePermission()
             self?.hasScreenPermission = live
+        }
+    }
+
+    func requestAccessibilityPermission() {
+        let trusted = ExecutorBridge.isAccessibilityTrusted(prompt: true)
+        hasAccessibilityPermission = trusted
+        if !trusted {
+            openSystemPrivacyPane("Privacy_Accessibility")
+            log("INFO", "Opened Privacy & Security → Accessibility (enable AeroPilot in Accessibility, not only Device Control and Data Access)")
+        }
+    }
+
+    func requestScreenRecordingPermission() {
+        ScreenStreamer.requestScreenRecordingPermission()
+        openSystemPrivacyPane("Privacy_ScreenCapture")
+        log("INFO", "Opened Privacy & Security → Screen & System Audio Recording")
+    }
+
+    func requestMicrophonePermission() {
+        AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            Task { @MainActor [weak self] in
+                self?.hasMicPermission = granted
+                if !granted {
+                    self?.openSystemPrivacyPane("Privacy_Microphone")
+                }
+            }
         }
     }
 
@@ -1319,6 +1621,12 @@ final class AeroAppState: ObservableObject {
 
         screenStreamer.authTokenProvider = { [weak self] in
             self?.cloudClient.deviceToken ?? ""
+        }
+
+        screenStreamer.onPreviewImage = { [weak self] img in
+            Task { @MainActor [weak self] in
+                self?.screenPreviewImage = img
+            }
         }
 
         screenStreamer.onStatusChange = { [weak self] status in

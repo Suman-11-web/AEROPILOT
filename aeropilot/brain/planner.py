@@ -300,7 +300,7 @@ class AgentBrain:
             frame_t = self.clock.now()
             request_t = self.clock.now()
             turn_cmds: list[str] = []
-            ax_lines = self.elements.current.format_for_prompt(max_items=60) if self.elements.current else []
+            ax_lines = self.elements.latest.format_for_prompt(max_items=60) if self.elements.latest else []
             ax_summary = "\n".join(ax_lines)
             try:
                 try:

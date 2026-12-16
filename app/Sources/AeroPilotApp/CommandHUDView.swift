@@ -335,7 +335,7 @@ struct CommandHUDView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(AeroPalette.ink2)
                 .buttonStyle(.plain)
-            Button("Settings") { state.onOpenStudio?(.permissions) }
+            Button("Settings") { state.onOpenStudio?(.settings) }
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(AeroPalette.ink2)
                 .buttonStyle(.plain)

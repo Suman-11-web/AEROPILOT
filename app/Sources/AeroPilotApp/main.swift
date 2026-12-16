@@ -144,7 +144,8 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
         add("Live Control Mode", action: #selector(menuModeDrive), key: "3", checked: state.mode == .drive)
         menu.addItem(.separator())
 
-        add("Settings & Permissions…", action: #selector(menuOpenSettings), key: ",")
+        add("Privacy & Permissions…", action: #selector(menuOpenPermissions), key: "")
+        add("Settings…", action: #selector(menuOpenSettings), key: ",")
         add("Open AEROPILOT Studio…", action: #selector(menuOpenStudio), key: "i")
         menu.addItem(.separator())
 
@@ -162,7 +163,8 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuModeGuide() { state.setExecutionMode(.guide) }
     @objc private func menuModeBackground() { state.setExecutionMode(.background) }
     @objc private func menuModeDrive() { state.setExecutionMode(.drive) }
-    @objc private func menuOpenSettings() { openStudio(tab: .permissions) }
+    @objc private func menuOpenPermissions() { openStudio(tab: .permissions) }
+    @objc private func menuOpenSettings() { openStudio(tab: .settings) }
     @objc private func menuOpenStudio() { openStudio(tab: .dashboard) }
     @objc private func menuEmergencyStop() { state.emergencyStop() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
@@ -210,7 +212,8 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
             win.titlebarAppearsTransparent = true
             win.backgroundColor = NSColor(calibratedRed: 0.043, green: 0.051, blue: 0.071, alpha: 1.0)
             win.isReleasedWhenClosed = false
-            win.setContentSize(NSSize(width: 980, height: 660))
+            win.setContentSize(NSSize(width: 1080, height: 700))
+            win.minSize = NSSize(width: 920, height: 620)
             win.center()
             studioWindow = win
         }
@@ -265,7 +268,7 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
         case "1": state.setExecutionMode(.dryRun); return true
         case "2": state.setExecutionMode(.guide); return true
         case "3": state.setExecutionMode(.drive); return true
-        case ",": openStudio(tab: .permissions); return true
+        case ",": openStudio(tab: .settings); return true
         case "i": openStudio(tab: .dashboard); return true
         default: return false
         }
