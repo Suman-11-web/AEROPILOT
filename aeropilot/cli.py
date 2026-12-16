@@ -81,7 +81,42 @@ def main(argv: list[str] | None = None) -> int:
         cfg.port = args.port
 
     if args.command == "serve":
-        serve_forever(cfg)
+        import os
+        from pathlib import Path
+        # Auto-load .env from current working directory or repo root if present
+        for env_candidate in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"):
+            if env_candidate.is_file():
+                for raw_line in env_candidate.read_text(encoding="utf-8").splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k, v = k.strip(), v.strip().strip('"').strip("'")
+                    if k and v and k not in os.environ:
+                        os.environ[k] = v
+                break
+        # Reload config after .env so GEMINI_API_KEY and provider take effect
+        cfg = load_config()
+        if getattr(args, "provider", None):
+            cfg.provider = args.provider
+        if getattr(args, "mode", None):
+            cfg.mode = args.mode
+        if getattr(args, "port", None):
+            cfg.port = args.port
+        try:
+            import uvicorn
+            from aeropilot.api.app import create_fastapi_app
+            from aeropilot.brain.planner import AgentBrain
+            from aeropilot.storage.sqlite_store import SQLiteStore
+
+            db_path = os.path.expanduser(os.environ.get("AEROPILOT_DB_PATH", "~/.local/share/aeropilot/aeropilot.db"))
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            brain = AgentBrain(config=cfg, store=SQLiteStore(db_path))
+            token = os.environ.get("AEROPILOT_AUTH_TOKEN", "")
+            fastapi_app = create_fastapi_app(brain=brain, auth_token=token)
+            uvicorn.run(fastapi_app, host=os.environ.get("AEROPILOT_HOST", "127.0.0.1"), port=cfg.port)
+        except ImportError:
+            serve_forever(cfg)
         return 0
     if args.command == "run":
         engine = AeroPilotEngine(config=cfg)

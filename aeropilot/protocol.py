@@ -81,6 +81,12 @@ def parse_command_line(line: str) -> ActionCommand | None:
 
     verb = tokens[0].lower()
 
+    if verb == "focus_app":
+        if len(tokens) < 2:
+            return None
+        app_name = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="focus_app", args={"app": app_name}, raw_line=cleaned)
+
     if verb in ("click", "double_click", "right_click", "move"):
         if len(tokens) < 3:
             return None

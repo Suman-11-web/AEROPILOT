@@ -1,0 +1,23 @@
+[Unit]
+Description=AEROPILOT FastAPI + Gemini Cloud Brain (Localhost-Only behind Nginx)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aeropilot
+Group=aeropilot
+WorkingDirectory=/opt/aeropilot
+EnvironmentFile=/etc/aeropilot/aeropilot.env
+ExecStart=/opt/aeropilot/.venv/bin/uvicorn aeropilot.api.cloud_entry:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aeropilot
+
+[Install]
+WantedBy=multi-user.target

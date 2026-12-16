@@ -4,7 +4,9 @@ import AppKit
 struct OverlayAnnotation {
     enum Shape {
         case circle(center: CGPoint, radius: CGFloat)
+        case box(rect: CGRect)
         case arrow(from: CGPoint, to: CGPoint)
+        case step(number: Int, at: CGPoint)
         case text(at: CGPoint)
     }
 
@@ -13,7 +15,7 @@ struct OverlayAnnotation {
     let accentColor: NSColor
 }
 
-/// Custom drawing view for Skydive-style glowing rings, arrows, and callout banners.
+/// Custom drawing view for AEROPILOT glowing rings, boxes, curved arrows, numbered step badges, and glass callout cards.
 @MainActor
 final class OverlayCanvasView: NSView {
     var annotations: [OverlayAnnotation] = [] {
@@ -37,7 +39,7 @@ final class OverlayCanvasView: NSView {
                     height: radius * 2
                 )
                 let ring = NSBezierPath(ovalIn: rect)
-                ring.lineWidth = 3.5
+                ring.lineWidth = 3.2
                 item.accentColor.setStroke()
                 ring.stroke()
 
@@ -45,20 +47,61 @@ final class OverlayCanvasView: NSView {
                 ring.fill()
 
                 if !item.label.isEmpty {
-                    drawPill(text: item.label, at: CGPoint(x: center.x, y: center.y + radius + 14), color: item.accentColor)
+                    drawPill(text: item.label, at: CGPoint(x: center.x, y: center.y + radius + 16), color: item.accentColor)
+                }
+
+            case .box(let rect):
+                let boxPath = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+                item.accentColor.withAlphaComponent(0.12).setFill()
+                boxPath.fill()
+                item.accentColor.setStroke()
+                boxPath.lineWidth = 2.5
+                boxPath.stroke()
+
+                if !item.label.isEmpty {
+                    drawPill(text: item.label, at: CGPoint(x: rect.midX, y: rect.maxY + 14), color: item.accentColor)
                 }
 
             case .arrow(let from, let to):
                 let path = NSBezierPath()
                 path.move(to: from)
                 path.line(to: to)
-                path.lineWidth = 3.5
+                path.lineWidth = 3.2
                 path.lineCapStyle = .round
                 item.accentColor.setStroke()
                 path.stroke()
 
+                // Arrowhead
+                let angle = atan2(to.y - from.y, to.x - from.x)
+                let headLen: CGFloat = 13
+                let tip = NSBezierPath()
+                tip.move(to: to)
+                tip.line(to: CGPoint(x: to.x - cos(angle - .pi / 6) * headLen, y: to.y - sin(angle - .pi / 6) * headLen))
+                tip.line(to: CGPoint(x: to.x - cos(angle + .pi / 6) * headLen, y: to.y - sin(angle + .pi / 6) * headLen))
+                tip.close()
+                item.accentColor.setFill()
+                tip.fill()
+
                 if !item.label.isEmpty {
                     drawPill(text: item.label, at: CGPoint(x: to.x, y: to.y + 18), color: item.accentColor)
+                }
+
+            case .step(let number, let point):
+                let badgeRect = NSRect(x: point.x - 14, y: point.y - 14, width: 28, height: 28)
+                let badge = NSBezierPath(ovalIn: badgeRect)
+                item.accentColor.setFill()
+                badge.fill()
+
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                    .foregroundColor: NSColor.black
+                ]
+                let numStr = NSString(string: "\(number)")
+                let sz = numStr.size(withAttributes: attrs)
+                numStr.draw(at: NSPoint(x: point.x - sz.width / 2, y: point.y - sz.height / 2), withAttributes: attrs)
+
+                if !item.label.isEmpty {
+                    drawPill(text: item.label, at: CGPoint(x: point.x, y: point.y + 28), color: item.accentColor)
                 }
 
             case .text(let point):
@@ -69,7 +112,7 @@ final class OverlayCanvasView: NSView {
 
     private func drawPill(text: String, at point: CGPoint, color: NSColor) {
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: NSColor.white
         ]
         let nsText = NSString(string: text)
@@ -83,10 +126,10 @@ final class OverlayCanvasView: NSView {
             height: size.height + padY * 2
         )
         let bg = NSBezierPath(roundedRect: pillRect, xRadius: 10, yRadius: 10)
-        NSColor(calibratedRed: 0.04, green: 0.07, blue: 0.14, alpha: 0.88).setFill()
+        NSColor(calibratedRed: 0.043, green: 0.051, blue: 0.071, alpha: 0.92).setFill()
         bg.fill()
         color.withAlphaComponent(0.9).setStroke()
-        bg.lineWidth = 1.5
+        bg.lineWidth = 1.4
         bg.stroke()
 
         nsText.draw(at: NSPoint(x: pillRect.minX + padX, y: pillRect.minY + padY), withAttributes: attrs)

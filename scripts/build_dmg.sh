@@ -17,6 +17,8 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources/brain"
 
 swiftc -O -swift-version 6 \
   -framework AppKit \
+  -framework SwiftUI \
+  -framework Combine \
   -framework CoreGraphics \
   -framework ApplicationServices \
   -framework ScreenCaptureKit \

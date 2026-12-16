@@ -38,6 +38,20 @@ final class ExecutorBridge {
         return AXIsProcessTrustedWithOptions(options)
     }
 
+    /// Release any potentially held mouse buttons or modifier keys immediately on emergency stop.
+    static func releaseAllInputs() {
+        let pt = CGEvent(source: nil)?.location ?? .zero
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: pt, mouseButton: .right)?
+            .post(tap: .cghidEventTap)
+        // Release Command (55), Shift (56), Option (58), Control (59)
+        for modKey: CGKeyCode in [55, 56, 58, 59] {
+            CGEvent(keyboardEventSource: nil, virtualKey: modKey, keyDown: false)?
+                .post(tap: .cghidEventTap)
+        }
+    }
+
     // MARK: - Foreground Smooth Cursor & Keyboard (CGEvent)
 
     static func smoothMove(to target: CGPoint, speed: MouseSpeed = .normal) {

@@ -1,8 +1,8 @@
 import Foundation
 
 /// Launches and supervises the local AeroPilot Python Brain process.
-/// Automatically resolves embedded brain code inside AeroPilot.app/Contents/Resources/brain
-/// (for standalone .dmg installs) or falls back to the local workspace directory.
+/// Resolves Homebrew/Apple Silicon Python 3.12+ reliably even when launched from Finder/Applications
+/// where launchd PATH does not include /opt/homebrew/bin.
 @MainActor
 final class BrainProcessManager {
     private var process: Process?
@@ -20,9 +20,10 @@ final class BrainProcessManager {
         guard !isRunning else { return }
         guard let brainRoot = resolveBrainRoot() else { return }
 
+        let pythonPath = resolvePythonExecutable(brainRoot: brainRoot)
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3", "-m", "aeropilot.cli", "serve", "--port", "\(port)"]
+        proc.executableURL = URL(fileURLWithPath: pythonPath)
+        proc.arguments = ["-m", "aeropilot.cli", "serve", "--port", "\(port)"]
         proc.currentDirectoryURL = brainRoot
 
         var env = ProcessInfo.processInfo.environment
@@ -47,22 +48,43 @@ final class BrainProcessManager {
         process = nil
     }
 
+    private func resolvePythonExecutable(brainRoot: URL) -> String {
+        let bundleRepo = Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let homeRepo = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("AEROPILOT", isDirectory: true)
+
+        let candidates = [
+            brainRoot.appendingPathComponent(".venv/bin/python3").path,
+            bundleRepo.appendingPathComponent(".venv/bin/python3").path,
+            homeRepo.appendingPathComponent(".venv/bin/python3").path,
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3"
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        return "/usr/bin/python3"
+    }
+
     private func resolveBrainRoot() -> URL? {
-        // 1. Standalone .app bundle embedded Python brain (used in .dmg release)
+        let bundleURL = Bundle.main.bundleURL
+        let repoCandidate = bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: repoCandidate.appendingPathComponent("aeropilot").path) {
+            return repoCandidate
+        }
         if let resURL = Bundle.main.resourceURL {
             let embedded = resURL.appendingPathComponent("brain", isDirectory: true)
             if FileManager.default.fileExists(atPath: embedded.appendingPathComponent("aeropilot").path) {
                 return embedded
             }
-        }
-        // 2. Development workspace fallback (app/build/AeroPilot.app -> repo root)
-        let bundleURL = Bundle.main.bundleURL
-        let repoCandidate = bundleURL
-            .deletingLastPathComponent() // build
-            .deletingLastPathComponent() // app
-            .deletingLastPathComponent() // AEROPILOT
-        if FileManager.default.fileExists(atPath: repoCandidate.appendingPathComponent("aeropilot").path) {
-            return repoCandidate
         }
         return nil
     }
