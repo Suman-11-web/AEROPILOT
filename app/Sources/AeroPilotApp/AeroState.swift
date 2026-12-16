@@ -131,10 +131,11 @@ final class AeroAppState: ObservableObject {
     @Published var privateMode: Bool = false
     @Published var privateAppName: String = ""
     @Published var drawingEnabled: Bool = true
+    @Published var cursorEnabled: Bool = true
     @Published var confirmationsEnabled: Bool = true
     @Published var speakReplies: Bool = true
 
-    // Cloud & Gemini configuration (API key stays strictly server-side on AWS EC2)
+    // Cloud & model configuration (API key stays strictly server-side on AWS EC2)
     @Published var backendMode: BrainBackendMode = .local
     @Published var cloudURL: String = ""
     @Published var deviceToken: String = ""
@@ -149,11 +150,12 @@ final class AeroAppState: ObservableObject {
     @Published var voiceLevel: Double = 0.0
     @Published var voicePhase: AeroVoicePhase = .idle
     @Published var learningProgress: Double = 0.0
-    @Published var detectedIntentBadge: String = "On-Device Apple Speech · Gemini Ready"
+    @Published var detectedIntentBadge: String = "On-Device Apple Speech · Ready"
     @Published var audioSpectrum: [Double] = Array(repeating: 0.14, count: 20)
     @Published var lastFrameSummary: String = "No frame captured yet"
     @Published var diagnostics: [AeroDiagnosticEntry] = []
     private var overlayDismissWork: DispatchWorkItem?
+    private var pendingBrowserOfferApp: String? = nil
 
     // Permissions
     @Published var hasScreenPermission: Bool = false
@@ -276,7 +278,9 @@ final class AeroAppState: ObservableObject {
                 self.screenStreamer.start()
                 self.isStreamingScreen = true
                 self.statusLabel = "Observing"
-                self.agentCursor.setStandby(label: "Watching Screen", accent: AeroPalette.cyan)
+                if self.cursorEnabled {
+                    self.agentCursor.setStandby(label: "Watching Screen", accent: AeroPalette.cyan)
+                }
                 self.log("INFO", "Started live ScreenCaptureKit stream")
             }
         }
@@ -324,15 +328,33 @@ final class AeroAppState: ObservableObject {
     private func classifyIntentPreview(_ text: String) -> String {
         let lower = text.lowercased()
         if lower.contains("stop") || lower.contains("cancel") || lower.contains("abort") {
-            return "🛑 Emergency Stop Directive"
+            return "🛑 Emergency Stop"
         }
         if lower.hasPrefix("open ") || lower.contains("launch ") {
-            return "🧭 Instant App Launcher · Zero Latency"
+            return "🧭 Instant App Launcher"
+        }
+        if lower.contains("arrange") || lower.contains("minimize") || lower.contains("maximize") || lower.contains("screenshot") || lower.contains("record") {
+            return "⚡ Instant macOS Action"
         }
         if lower.contains("scroll") || lower.contains("next tab") || lower.contains("previous tab") || lower.contains("copy") || lower.contains("paste") {
-            return "⚡ Zero-Latency Instant Command"
+            return "⚡ Zero-Latency Command"
         }
-        return "🧠 Gemini Vision + AX Active Learning"
+        return "🎯 Vision + AX Locator"
+    }
+
+    private func glideCursorIfEnabled(
+        to target: CGPoint,
+        label: String,
+        accent: Color = AeroPalette.emerald,
+        clickPulse: Bool = false,
+        moveRealMouse: Bool = true,
+        onArrival: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        if cursorEnabled {
+            agentCursor.glide(to: target, label: label, accent: accent, clickPulse: clickPulse, moveRealMouse: moveRealMouse, onArrival: onArrival)
+        } else {
+            onArrival?()
+        }
     }
 
     func toggleWakeWord() {
@@ -363,8 +385,10 @@ final class AeroAppState: ObservableObject {
             continuousVoiceSession = true
             voiceEngine.wakeWordRequired = wakeWordEnabled
             liveTranscript = ""
-            agentCursor.setStandby(label: "AEROPILOT Listening", accent: AeroPalette.emerald)
-            showVoiceOverlay(phase: .listening, intent: wakeWordEnabled ? "Say \"Hey Aero\" + command" : "Continuous Voice Active · Speak anytime")
+            if cursorEnabled {
+                agentCursor.setStandby(label: "AEROPILOT Listening", accent: AeroPalette.emerald)
+            }
+            showVoiceOverlay(phase: .listening, intent: wakeWordEnabled ? "Say \"Hey Aero\" + command" : "Listening · Speak anytime")
             voiceEngine.startListening()
             log("INFO", "Started continuous on-device voice session")
         }
@@ -440,16 +464,65 @@ final class AeroAppState: ObservableObject {
             "date", "running app", "running application",
             "wi-fi", "wifi", "bluetooth", "volume", "brightness", "mute", "unmute",
             "quit yourself", "coding mode", "focus mode", "split screen", "clipboard",
-            "zip selected", "convert selected", "learn this routine", "stop learning", "list routines"
+            "zip selected", "convert selected", "learn this routine", "stop learning", "list routines",
+            "cursor", "screenshot", "screen recording", "arrange ", "minimize ", "maximize ", "open minimized", "restore minimized"
         ]
         if fastNoVision.contains(where: { low.contains($0) }) { return false }
         return true
+    }
+
+    private func webURLForMissingApp(_ appName: String) -> String {
+        let slug = appName.lowercased().replacingOccurrences(of: " ", with: "")
+        let known: [String: String] = [
+            "whatsapp": "https://web.whatsapp.com",
+            "instagram": "https://www.instagram.com",
+            "youtube": "https://www.youtube.com",
+            "gmail": "https://mail.google.com",
+            "spotify": "https://open.spotify.com",
+            "netflix": "https://www.netflix.com",
+            "discord": "https://discord.com/app",
+            "slack": "https://app.slack.com",
+            "telegram": "https://web.telegram.org",
+            "figma": "https://www.figma.com",
+            "notion": "https://www.notion.so",
+            "chatgpt": "https://chatgpt.com",
+            "github": "https://github.com",
+            "linkedin": "https://www.linkedin.com",
+            "twitter": "https://x.com",
+            "x": "https://x.com"
+        ]
+        if let direct = known[slug] { return direct }
+        let encoded = appName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? slug
+        return "https://www.google.com/search?q=\(encoded)"
     }
 
     func submitCommand(_ rawText: String? = nil, modeOverride: AeroMode? = nil) {
         let goal = (rawText ?? commandDraft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
         if rawText == nil { commandDraft = "" }
+
+        // Handle friendly browser-fallback confirmation ("yes" / "open it" / "no")
+        if let offeredApp = pendingBrowserOfferApp {
+            let low = goal.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+            let yesWords = ["yes", "yeah", "yep", "sure", "ok", "okay", "please", "open it", "open in browser", "go ahead", "do it", "yes please", "yes open it", "yes open in browser"]
+            let noWords = ["no", "nope", "nah", "cancel", "never mind", "don't", "no thanks"]
+            if yesWords.contains(low) || low.hasPrefix("yes ") {
+                pendingBrowserOfferApp = nil
+                let url = webURLForMissingApp(offeredApp)
+                let reply = "Opening \(offeredApp) in your browser now."
+                latestAnswer = reply
+                ExecutorBridge.openURL(url, inBrowserNamed: "Google Chrome") { _, _ in }
+                if speakReplies { speakAloud(reply) } else if continuousVoiceSession { scheduleContinuousVoiceResume(after: 0.4) }
+                return
+            } else if noWords.contains(low) {
+                pendingBrowserOfferApp = nil
+                let reply = "No problem, skipped opening \(offeredApp)."
+                latestAnswer = reply
+                if speakReplies { speakAloud(reply) } else if continuousVoiceSession { scheduleContinuousVoiceResume(after: 0.4) }
+                return
+            }
+            pendingBrowserOfferApp = nil
+        }
 
         let targetMode = modeOverride ?? mode
         let taskID = "ap_" + String(UUID().uuidString.prefix(8)).lowercased()
@@ -458,7 +531,7 @@ final class AeroAppState: ObservableObject {
             goal: goal,
             mode: targetMode.rawValue,
             status: "running",
-            summary: "Planning with \(selectedModel)...",
+            summary: "Planning...",
             startedAt: Date(),
             steps: []
         )
@@ -468,7 +541,7 @@ final class AeroAppState: ObservableObject {
         log("INFO", "Dispatched task [\(targetMode.title)]: \(goal)")
 
         let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Desktop"
+        let frontApp = ExecutorBridge.targetApplication()?.localizedName ?? "Desktop"
         let liveAX = ExecutorBridge.snapshotAXTree(maxElements: 60)
         let needsVision = shouldCaptureVisionFrame(for: goal)
 
@@ -538,6 +611,32 @@ final class AeroAppState: ObservableObject {
                             let answer = ExecutorBridge.querySystemInfo(metric)
                             log("INFO", "System query [\(metric)]: \(answer)")
                             spokenLines.append(answer)
+                        } else if kind == "cursor" {
+                            let stateVal = ((args["state"] as? String) ?? "off").lowercased()
+                            if stateVal == "off" {
+                                cursorEnabled = false
+                                agentCursor.hide()
+                                let msg = "Disabled AeroPilot cursor."
+                                log("INFO", msg)
+                                spokenLines.append(msg)
+                            } else {
+                                cursorEnabled = true
+                                agentCursor.setStandby(label: "AEROPILOT Active", accent: AeroPalette.emerald)
+                                let msg = "Enabled AeroPilot cursor."
+                                log("INFO", msg)
+                                spokenLines.append(msg)
+                            }
+                        } else if kind == "screenshot" {
+                            let (ok, msg) = await screenStreamer.saveScreenshotToDesktop()
+                            log(ok ? "INFO" : "WARN", msg)
+                            spokenLines.append(msg)
+                        } else if kind == "screen_record" {
+                            let action = ((args["action"] as? String) ?? "start").lowercased()
+                            let (ok, msg) = (action == "stop")
+                                ? ExecutorBridge.stopScreenRecording()
+                                : ExecutorBridge.startScreenRecording()
+                            log(ok ? "INFO" : "WARN", msg)
+                            spokenLines.append(msg)
                         } else if kind == "quit_self" {
                             continuousVoiceSession = false
                             voiceEngine.stopBargeInMonitor()
@@ -691,7 +790,9 @@ final class AeroAppState: ObservableObject {
                                 }
                             case "focus_app":
                                 let appName = (args["app"] as? String) ?? "App"
-                                await performHumanAppLaunch(appName: appName, screenFrame: screenFrame, activate: targetMode == .drive)
+                                if let offerMsg = await performHumanAppLaunch(appName: appName, screenFrame: screenFrame, activate: targetMode == .drive) {
+                                    spokenLines.append(offerMsg)
+                                }
                             case "quit_app":
                                 let appName = (args["app"] as? String) ?? "App"
                                 let force = (args["force"] as? Bool) ?? false
@@ -748,10 +849,36 @@ final class AeroAppState: ObservableObject {
                                 agentCursor.glide(to: targetPt, label: "Open \(path)", accent: AeroPalette.emerald, clickPulse: true) {
                                     _ = ExecutorBridge.openFolderOrPath(path)
                                 }
+                            case "window_arrange":
+                                let pos = (args["position"] as? String) ?? "left"
+                                let targetApp = (args["app"] as? String) ?? ""
+                                let (ok, msg) = ExecutorBridge.arrangeWindow(appName: targetApp.isEmpty ? nil : targetApp, position: pos)
+                                glideCursorIfEnabled(to: centerPt, label: "Arrange: \(pos)", accent: AeroPalette.cyan, clickPulse: false, moveRealMouse: false)
+                                log(ok ? "INFO" : "WARN", msg)
+                                spokenLines.append(msg)
+                            case "window_restore":
+                                let targetApp = (args["app"] as? String) ?? ""
+                                let dockPt = ExecutorBridge.dockIconPosition(forAppNamed: targetApp) ?? centerPt
+                                glideCursorIfEnabled(to: dockPt, label: "Restore \(targetApp)", accent: AeroPalette.emerald, clickPulse: true, moveRealMouse: true)
+                                let (ok, msg) = ExecutorBridge.restoreMinimizedWindow(appName: targetApp)
+                                log(ok ? "INFO" : "WARN", msg)
+                                spokenLines.append(msg)
                             case "window":
                                 let op = (args["op"] as? String) ?? "minimize"
-                                agentCursor.glide(to: CGPoint(x: 68, y: 48), label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true) {
-                                    ExecutorBridge.controlWindow(op)
+                                let targetApp = (args["app"] as? String) ?? ""
+                                let appOpt = targetApp.isEmpty ? nil : targetApp
+                                if let tlPt = ExecutorBridge.trafficLightButtonPoint(for: op, appName: appOpt) {
+                                    glideCursorIfEnabled(to: tlPt, label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true, moveRealMouse: true) {
+                                        ExecutorBridge.click(at: tlPt, speed: .instant)
+                                    }
+                                    let labelApp = appOpt ?? frontApp
+                                    spokenLines.append("\(op.capitalized)d \(labelApp).")
+                                } else {
+                                    glideCursorIfEnabled(to: CGPoint(x: 68, y: 48), label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true, moveRealMouse: false) {
+                                        ExecutorBridge.controlWindow(op, appName: appOpt)
+                                    }
+                                    let labelApp = appOpt ?? frontApp
+                                    spokenLines.append("\(op.capitalized)d \(labelApp).")
                                 }
                             default:
                                 break
@@ -806,56 +933,19 @@ final class AeroAppState: ObservableObject {
 
     // MARK: - Human Lockstep App Launcher (Dock AX -> ScreenCaptureKit Vision Dock -> Physical Click -> Spotlight)
 
-    private func performHumanAppLaunch(appName: String, screenFrame: NSRect, activate: Bool) async {
+    private func performHumanAppLaunch(appName: String, screenFrame: NSRect, activate: Bool) async -> String? {
         let clean = appName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty else { return nil }
         let spotlightPt = CGPoint(x: screenFrame.width / 2, y: screenFrame.height * 0.28)
 
-        // 1. Check macOS Dock via Accessibility
-        var dockPt = ExecutorBridge.dockIconPosition(forAppNamed: clean)
-        var foundVia = "Dock AX"
-
-        // 2. If Dock AX missed (e.g. TCC or custom icon), ask Gemini Vision using native ScreenCaptureKit frame
-        if dockPt == nil, let b64 = await captureBestScreenJPEG(),
-           let req = cloudClient.authorizedRequest(
-               path: "/api/tasks",
-               method: "POST",
-               jsonBody: [
-                   "goal": "Look ONLY at the bottom macOS Dock in this screenshot. If the app icon for '\(clean)' is visible in the Dock, emit ONLY one line: click X Y \"\(clean) Dock icon\" using 0..1000 coordinates. If it is NOT in the Dock, emit: say \"Not in Dock\"",
-                   "mode": "drive",
-                   "approved": true,
-                   "active_app": "Dock",
-                   "logical_width": Double(screenFrame.width),
-                   "logical_height": Double(screenFrame.height),
-                   "image_base64": b64
-               ]
-           ),
-           let (data, _) = try? await URLSession.shared.data(for: req),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let results = json["results"] as? [[String: Any]] {
-            for r in results {
-                let cmdDict = r["command"] as? [String: Any]
-                if (cmdDict?["kind"] as? String) == "click",
-                   let ptArr = r["screen_point"] as? [Double], ptArr.count >= 2 {
-                    let candidate = CGPoint(x: ptArr[0], y: ptArr[1])
-                    // Sanity check: bottom Dock sits in the lower 22% of the screen
-                    if candidate.y >= screenFrame.height * 0.78 {
-                        dockPt = candidate
-                        foundVia = "ScreenCaptureKit Vision Dock"
-                        break
-                    }
-                }
-            }
-        }
-
-        if let targetPt = dockPt {
-            log("INFO", "Found \(clean) on Dock via \(foundVia) at (\(Int(targetPt.x)), \(Int(targetPt.y))) — moving real cursor & clicking")
-            agentCursor.glide(to: targetPt, label: "Clicking \(clean) (Dock)", accent: AeroPalette.emerald, clickPulse: true, moveRealMouse: true) {
+        // 1. Check macOS bottom Dock via Accessibility
+        if let targetPt = ExecutorBridge.dockIconPosition(forAppNamed: clean) {
+            log("INFO", "Found \(clean) on Dock via AX at (\(Int(targetPt.x)), \(Int(targetPt.y))) — moving cursor & clicking")
+            glideCursorIfEnabled(to: targetPt, label: "Clicking \(clean) (Dock)", accent: AeroPalette.emerald, clickPulse: true, moveRealMouse: true) {
                 ExecutorBridge.click(at: targetPt, speed: .instant)
             }
-            // Verify after 0.95s if app launched/focused; fall back to NSWorkspace only if needed
-            try? await Task.sleep(nanoseconds: 950_000_000)
-            let front = (NSWorkspace.shared.frontmostApplication?.localizedName ?? "").lowercased()
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            let front = (ExecutorBridge.targetApplication()?.localizedName ?? "").lowercased()
             let targetLow = clean.lowercased()
             if !front.contains(targetLow) && !targetLow.contains(front) {
                 ExecutorBridge.openDesktopApp(named: clean, activate: activate) { ok, msg in
@@ -864,55 +954,72 @@ final class AeroAppState: ObservableObject {
                     }
                 }
             }
-        } else {
-            log("INFO", "\(clean) not found in Dock — moving cursor to Spotlight (Cmd+Space)")
-            agentCursor.glide(to: spotlightPt, label: "Spotlight → \(clean)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
+            return nil
+        }
+
+        // 2. Not on Dock — check if the app is installed on this Mac before opening Spotlight
+        if ExecutorBridge.resolveInstalledApp(named: clean) != nil {
+            log("INFO", "\(clean) not in Dock but installed — launching via Spotlight (Cmd+Space)")
+            glideCursorIfEnabled(to: spotlightPt, label: "Spotlight → \(clean)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
                 ExecutorBridge.launchViaSpotlight(appName: clean) { ok, msg in
                     Task { @MainActor in
                         AeroAppState.shared.log(ok ? "INFO" : "WARN", "Spotlight launch: \(msg)")
-                        if !ok {
-                            AeroAppState.shared.latestAnswer = msg
-                            AeroAppState.shared.speakAloud(msg)
-                        }
                     }
                 }
             }
+            return nil
         }
+
+        // 3. App is NOT installed on this Mac — ask warmly like a friend if they want it opened in the browser!
+        pendingBrowserOfferApp = clean
+        log("INFO", "\(clean) is not installed on this Mac — offering browser fallback")
+        return "Hey, \(clean) isn't installed on your Mac. Would you like me to open \(clean) in your browser instead?"
     }
 
-    // MARK: - Smart Element Click (AXEnhancedUserInterface + Gemini Vision Fallback + Self-Healing Verification)
+    // MARK: - 3-Tier Skydive Element Locator (Tier 1: Non-AeroPilot AX -> Tier 2: Apple Vision OCR -> Tier 3: /api/vision/locate)
 
     private func performSmartElementClick(label: String, screenFrame: NSRect, frontApp: String) async -> String {
         let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return "No target button name specified." }
 
-        // 1. Live Accessibility search (with Chrome AXEnhancedUserInterface enabled)
+        // Tier 1: Native macOS Accessibility on top non-AeroPilot app (with Chrome AXEnhancedUserInterface)
         if let hit = ExecutorBridge.findElement(named: clean) {
             let beforeSig = ExecutorBridge.captureUIStateSignature()
-            agentCursor.glide(to: hit.point, label: "Clicking \(hit.title)", accent: AeroPalette.emerald, clickPulse: true, moveRealMouse: true) {
+            glideCursorIfEnabled(to: hit.point, label: "Clicking \(hit.title)", accent: AeroPalette.emerald, clickPulse: true, moveRealMouse: true) {
                 ExecutorBridge.click(at: hit.point, speed: .instant)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    let afterSig = ExecutorBridge.captureUIStateSignature()
-                    if afterSig == beforeSig {
+                    if ExecutorBridge.captureUIStateSignature() == beforeSig {
                         _ = ExecutorBridge.pressAXElement(hit.element)
-                        AeroAppState.shared.log("INFO", "Self-healing loop: verified & applied AXPress on \(hit.title)")
-                    } else {
-                        AeroAppState.shared.log("INFO", "Verified UI state change after clicking \(hit.title)")
+                        AeroAppState.shared.log("INFO", "Self-healing AXPress applied on \(hit.title)")
                     }
                 }
             }
             return "Clicked \(hit.title) in \(frontApp)."
         }
 
-        // 2. Fallback: Capture live ScreenCaptureKit JPEG screenshot and ask Gemini Vision for exact coordinates
+        // Tier 2: Apple Silicon On-Device Vision OCR (VNRecognizeTextRequest on live ScreenCaptureKit CGImage, ~60ms)
+        if let cgImage = await screenStreamer.captureSingleCGImage(),
+           let ocrHit = ExecutorBridge.locateTextOnScreen(label: clean, in: cgImage, screenFrame: screenFrame) {
+            log("INFO", "Vision OCR located '\(ocrHit.matchedText)' at (\(Int(ocrHit.point.x)), \(Int(ocrHit.point.y)))")
+            let beforeSig = ExecutorBridge.captureUIStateSignature()
+            glideCursorIfEnabled(to: ocrHit.point, label: "OCR → \(ocrHit.matchedText)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
+                ExecutorBridge.click(at: ocrHit.point, speed: .instant)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    if ExecutorBridge.captureUIStateSignature() == beforeSig {
+                        _ = ExecutorBridge.backgroundClick(at: ocrHit.point)
+                    }
+                }
+            }
+            return "Found and clicked \(ocrHit.matchedText) on your screen."
+        }
+
+        // Tier 3: Dedicated structured Cloud Vision locator (/api/vision/locate — bypasses instant.py)
         if let b64 = await captureBestScreenJPEG(),
            let req = cloudClient.authorizedRequest(
-               path: "/api/tasks",
+               path: "/api/vision/locate",
                method: "POST",
                jsonBody: [
-                   "goal": "Look at the attached screenshot of \(frontApp). Find the exact button or control labeled '\(clean)' and emit ONLY one line: click X Y \"\(clean)\" using 0..1000 coordinates. If not visible on screen, emit: say \"Could not see \(clean) on screen.\"",
-                   "mode": "drive",
-                   "approved": true,
+                   "label": clean,
                    "active_app": frontApp,
                    "logical_width": Double(screenFrame.width),
                    "logical_height": Double(screenFrame.height),
@@ -921,26 +1028,24 @@ final class AeroAppState: ObservableObject {
            ),
            let (data, _) = try? await URLSession.shared.data(for: req),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let results = json["results"] as? [[String: Any]] {
-            for r in results {
-                let cmdDict = r["command"] as? [String: Any]
-                if (cmdDict?["kind"] as? String) == "click",
-                   let ptArr = r["screen_point"] as? [Double], ptArr.count >= 2 {
-                    let pt = CGPoint(x: ptArr[0], y: ptArr[1])
-                    let beforeSig = ExecutorBridge.captureUIStateSignature()
-                    agentCursor.glide(to: pt, label: "Vision → \(clean)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
-                        ExecutorBridge.click(at: pt, speed: .instant)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            if ExecutorBridge.captureUIStateSignature() == beforeSig {
-                                _ = ExecutorBridge.backgroundClick(at: pt)
-                            }
-                        }
+           let found = json["found"] as? Bool, found,
+           let ptArr = json["screen_point"] as? [Double], ptArr.count >= 2 {
+            let pt = CGPoint(x: ptArr[0], y: ptArr[1])
+            let matched = (json["label"] as? String) ?? clean
+            log("INFO", "Cloud Vision located '\(matched)' at (\(Int(pt.x)), \(Int(pt.y)))")
+            let beforeSig = ExecutorBridge.captureUIStateSignature()
+            glideCursorIfEnabled(to: pt, label: "Vision → \(matched)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
+                ExecutorBridge.click(at: pt, speed: .instant)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    if ExecutorBridge.captureUIStateSignature() == beforeSig {
+                        _ = ExecutorBridge.backgroundClick(at: pt)
                     }
-                    return "Located \(clean) with Gemini Vision and clicked it."
                 }
             }
+            return "Located and clicked \(matched) on your screen."
         }
-        return "Could not find the \(clean) button in \(frontApp). Make sure it is visible on screen and Accessibility is enabled."
+
+        return "I couldn't spot \(clean) on your screen in \(frontApp). Make sure it's visible and try again."
     }
 
     // MARK: - Screen-Aware Multimodal Q&A ("What's on my screen?", "Explain this error")
@@ -1049,10 +1154,21 @@ final class AeroAppState: ObservableObject {
         activeTask = nil
         tasks.insert(failed, at: 0)
         latestAnswer = error
-        statusLabel = "Offline"
-        showVoiceOverlay(phase: .error, intent: "Brain Offline")
-        hideVoiceOverlay(after: 3.0)
+        statusLabel = isStreamingScreen ? "Observing" : "Listening"
         log("ERROR", error)
+        let friendly = error.lowercased().contains("offline") || error.lowercased().contains("unreachable")
+            ? "Sorry, I couldn't reach the AeroPilot brain right now. Please try again in a moment."
+            : "Sorry, I hit a quick snag with that. Let's try again."
+        if speakReplies {
+            speakAloud(friendly)
+        } else {
+            showVoiceOverlay(phase: .error, intent: "Action failed · Ready")
+            if continuousVoiceSession {
+                scheduleContinuousVoiceResume(after: 0.6)
+            } else {
+                hideVoiceOverlay(after: 2.8)
+            }
+        }
     }
 
     func speakAloud(_ text: String) {

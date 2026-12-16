@@ -59,6 +59,10 @@ class ActionCommand:
 VALID_SCROLL_DIRS = {"up", "down", "left", "right"}
 VALID_ANNOTATE_SHAPES = {"circle", "arrow", "box", "text", "clear", "sketch", "highlight"}
 VALID_WINDOW_OPS = {"minimize", "maximize", "restore", "close"}
+VALID_WINDOW_POSITIONS = {
+    "top_left", "top_right", "bottom_left", "bottom_right",
+    "left", "right", "top", "bottom", "maximize", "center",
+}
 VALID_SYSINFO_METRICS = {"battery", "time", "date", "running_apps", "wifi", "bluetooth", "volume", "brightness"}
 VALID_SYSCTRL_TARGETS = {"wifi", "bluetooth", "volume", "brightness"}
 VALID_WORKSPACE_PRESETS = {"coding", "focus", "split", "browser"}
@@ -186,13 +190,46 @@ def parse_command_line(line: str) -> ActionCommand | None:
         path_str = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
         return ActionCommand(kind="open_path", args={"path": path_str}, raw_line=cleaned)
 
+    if verb == "cursor":
+        if len(tokens) < 2:
+            return None
+        state = tokens[1].lower()
+        if state not in ("on", "off"):
+            return None
+        return ActionCommand(kind="cursor", args={"enabled": state == "on"}, raw_line=cleaned)
+
+    if verb == "screenshot":
+        return ActionCommand(kind="screenshot", args={}, raw_line=cleaned)
+
+    if verb == "screen_record":
+        if len(tokens) < 2:
+            return None
+        op = tokens[1].lower()
+        if op not in ("start", "stop"):
+            return None
+        return ActionCommand(kind="screen_record", args={"op": op}, raw_line=cleaned)
+
+    if verb == "window_arrange":
+        if len(tokens) < 2:
+            return None
+        pos = tokens[1].lower()
+        if pos not in VALID_WINDOW_POSITIONS:
+            return None
+        app_name = " ".join(tokens[2:]).strip() if len(tokens) > 2 else ""
+        return ActionCommand(kind="window_arrange", args={"position": pos, "app": app_name}, raw_line=cleaned)
+
+    if verb == "window_restore":
+        app_name = " ".join(tokens[1:]).strip() if len(tokens) > 1 else ""
+        return ActionCommand(kind="window_restore", args={"app": app_name}, raw_line=cleaned)
+
     if verb == "window":
         if len(tokens) < 2:
             return None
         op = tokens[1].lower()
         if op not in VALID_WINDOW_OPS:
             return None
-        return ActionCommand(kind="window", args={"op": op}, raw_line=cleaned)
+        app_name = " ".join(tokens[2:]).strip() if len(tokens) > 2 else ""
+        return ActionCommand(kind="window", args={"op": op, "app": app_name}, raw_line=cleaned)
 
     if verb in ("click", "double_click", "right_click", "move"):
         if len(tokens) < 3:

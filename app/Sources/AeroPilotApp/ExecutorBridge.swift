@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Vision
 
 /// Dual-mode native macOS executor (Freefall/Skydive architecture — works identically
 /// with both Localhost Brain and remote AWS EC2 Cloud Brain):
@@ -455,8 +456,235 @@ final class ExecutorBridge {
         return NSWorkspace.shared.open(url)
     }
 
-    /// Minimize, maximize, restore, or close the frontmost macOS window.
-    static func controlWindow(_ op: String) {
+    // MARK: - Native Screen Recording (~/Desktop/AeroPilot-Recording-*.mov)
+
+    private static var recordingProcess: Process?
+    private static var activeRecordingPath: String?
+
+    static func startScreenRecording() -> (Bool, String) {
+        if let existing = recordingProcess, existing.isRunning {
+            return (true, "Screen recording is already running. Say stop screen recording when you're done.")
+        }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let fileName = "AeroPilot-Recording-\(fmt.string(from: Date())).mov"
+        let outPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop")
+            .appendingPathComponent(fileName).path
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = ["-v", "-x", outPath]
+        do {
+            try proc.run()
+            recordingProcess = proc
+            activeRecordingPath = outPath
+            return (true, "Started screen recording. Say stop screen recording whenever you want to save it to your Desktop.")
+        } catch {
+            return (false, "Could not start screen recording: \(error.localizedDescription)")
+        }
+    }
+
+    static func stopScreenRecording() -> (Bool, String) {
+        guard let proc = recordingProcess, proc.isRunning else {
+            recordingProcess = nil
+            return (false, "No screen recording is currently running.")
+        }
+        let savedName = (activeRecordingPath as NSString?)?.lastPathComponent ?? "your Desktop"
+        proc.interrupt()
+        DispatchQueue.global(qos: .utility).async {
+            proc.waitUntilExit()
+        }
+        recordingProcess = nil
+        activeRecordingPath = nil
+        return (true, "Stopped screen recording and saved it to your Desktop as \(savedName).")
+    }
+
+    // MARK: - Target App Resolution (Always Skips AeroPilot Itself)
+
+    static func targetApplication(named rawName: String? = nil) -> NSRunningApplication? {
+        let myBundle = Bundle.main.bundleIdentifier ?? "in.thesuman.aeropilot"
+        if let raw = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let low = raw.lowercased()
+            let compact = low.replacingOccurrences(of: " ", with: "")
+            if let match = NSWorkspace.shared.runningApplications.first(where: { app in
+                guard app.bundleIdentifier != myBundle else { return false }
+                let loc = (app.localizedName ?? "").lowercased()
+                let stem = (app.bundleURL?.deletingPathExtension().lastPathComponent ?? "").lowercased()
+                return loc == low || stem == low
+                    || loc.replacingOccurrences(of: " ", with: "") == compact
+                    || stem.replacingOccurrences(of: " ", with: "") == compact
+                    || loc.contains(low) || stem.contains(low)
+            }) {
+                return match
+            }
+        }
+        if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != myBundle {
+            return front
+        }
+        return NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular && !$0.isHidden && $0.bundleIdentifier != myBundle
+        }
+    }
+
+    /// Locate macOS top-left traffic-light window buttons (AXCloseButton, AXMinimizeButton, AXFullScreenButton).
+    static func trafficLightButtonPoint(for op: String, appName: String? = nil) -> CGPoint? {
+        guard isAccessibilityTrusted(prompt: false),
+              let app = targetApplication(named: appName) else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        var winRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) != .success || winRef == nil {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement] {
+                winRef = wins.first
+            }
+        }
+        guard let winObj = winRef else { return nil }
+        let win = winObj as! AXUIElement
+        let attr: String
+        switch op.lowercased() {
+        case "close": attr = kAXCloseButtonAttribute as String
+        case "minimize": attr = kAXMinimizeButtonAttribute as String
+        case "maximize", "restore", "fullscreen": attr = kAXFullScreenButtonAttribute as String
+        default: return nil
+        }
+        var btnRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, attr as CFString, &btnRef) == .success, let btnObj = btnRef else {
+            return nil
+        }
+        let btn = btnObj as! AXUIElement
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        if AXUIElementCopyAttributeValue(btn, kAXPositionAttribute as CFString, &posRef) == .success, let pVal = posRef {
+            AXValueGetValue(pVal as! AXValue, .cgPoint, &pt)
+        }
+        if AXUIElementCopyAttributeValue(btn, kAXSizeAttribute as CFString, &sizeRef) == .success, let sVal = sizeRef {
+            AXValueGetValue(sVal as! AXValue, .cgSize, &sz)
+        }
+        guard sz.width > 4 && sz.height > 4 else { return nil }
+        return CGPoint(x: pt.x + sz.width / 2, y: pt.y + sz.height / 2)
+    }
+
+    /// Arrange any app (or active window) to top-left, top-right, bottom-left, bottom-right, halves, maximize, or center.
+    static func arrangeWindow(appName: String?, position: String) -> (Bool, String) {
+        guard isAccessibilityTrusted(prompt: false) else {
+            return (false, "Accessibility permission is required to move and resize windows.")
+        }
+        guard let app = targetApplication(named: appName) else {
+            let label = (appName?.isEmpty == false) ? appName! : "active window"
+            return (false, "Could not find a running window for \(label).")
+        }
+        let resolvedName = app.localizedName ?? (appName ?? "window")
+        app.unhide()
+        app.activate(options: [])
+
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        var winObj: AXUIElement?
+        var focRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focRef) == .success, let f = focRef {
+            winObj = (f as! AXUIElement)
+        } else {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement] {
+                winObj = wins.first
+            }
+        }
+        guard let win = winObj else {
+            return (false, "\(resolvedName) has no open window to arrange.")
+        }
+        AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let screenH = NSScreen.main?.frame.height ?? 900
+        let topY = screenH - (visible.origin.y + visible.height)
+        let halfW = visible.width / 2.0
+        let halfH = visible.height / 2.0
+
+        let rect: CGRect
+        let nicePos: String
+        switch position.lowercased() {
+        case "top_left":
+            rect = CGRect(x: visible.origin.x, y: topY, width: halfW, height: halfH)
+            nicePos = "top left"
+        case "top_right":
+            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: halfW, height: halfH)
+            nicePos = "top right"
+        case "bottom_left":
+            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: halfW, height: halfH)
+            nicePos = "bottom left"
+        case "bottom_right":
+            rect = CGRect(x: visible.origin.x + halfW, y: topY + halfH, width: halfW, height: halfH)
+            nicePos = "bottom right"
+        case "left":
+            rect = CGRect(x: visible.origin.x, y: topY, width: halfW, height: visible.height)
+            nicePos = "left half"
+        case "right":
+            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: halfW, height: visible.height)
+            nicePos = "right half"
+        case "top":
+            rect = CGRect(x: visible.origin.x, y: topY, width: visible.width, height: halfH)
+            nicePos = "top half"
+        case "bottom":
+            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: visible.width, height: halfH)
+            nicePos = "bottom half"
+        case "center":
+            let cw = visible.width * 0.72
+            let ch = visible.height * 0.78
+            rect = CGRect(x: visible.origin.x + (visible.width - cw) / 2, y: topY + (visible.height - ch) / 2, width: cw, height: ch)
+            nicePos = "center"
+        default:
+            rect = CGRect(x: visible.origin.x, y: topY, width: visible.width, height: visible.height)
+            nicePos = "full screen"
+        }
+
+        var pos = CGPoint(x: rect.origin.x, y: rect.origin.y)
+        var sz = CGSize(width: rect.width, height: rect.height)
+        if let pVal = AXValueCreate(.cgPoint, &pos) {
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pVal)
+        }
+        if let sVal = AXValueCreate(.cgSize, &sz) {
+            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sVal)
+        }
+        if let pVal = AXValueCreate(.cgPoint, &pos) {
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pVal)
+        }
+        return (true, "Arranged \(resolvedName) to \(nicePos).")
+    }
+
+    /// Unminimize and raise a minimized macOS app window cleanly.
+    static func restoreMinimizedWindow(appName: String) -> (Bool, String) {
+        guard let app = targetApplication(named: appName) else {
+            return (false, "\(appName) is not currently running.")
+        }
+        let resolvedName = app.localizedName ?? appName
+        app.unhide()
+        app.activate(options: [])
+        if isAccessibilityTrusted(prompt: false) {
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement] {
+                for win in wins {
+                    AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+                }
+            }
+        }
+        let safe = resolvedName.replacingOccurrences(of: "\"", with: "")
+        _ = runProcess("/usr/bin/osascript", args: ["-e", "tell application \"\(safe)\" to reopen", "-e", "tell application \"\(safe)\" to activate"])
+        return (true, "Restored \(resolvedName) from minimized.")
+    }
+
+    /// Minimize, maximize, restore, or close the target macOS window.
+    static func controlWindow(_ op: String, appName: String? = nil) {
+        if let app = targetApplication(named: appName) {
+            app.activate(options: [])
+        }
         switch op.lowercased() {
         case "minimize":
             hotkey(["cmd", "m"])
@@ -628,10 +856,10 @@ final class ExecutorBridge {
     }
 
     /// Deep AX snapshot (depth up to 10, works inside Chrome/Safari web DOMs after AXEnhancedUserInterface).
-    /// Excludes all password / secure text field values automatically.
+    /// Always targets the top non-AeroPilot app and excludes password fields automatically.
     static func snapshotAXTree(maxElements: Int = 70) -> [[String: Any]] {
         guard isAccessibilityTrusted(prompt: false),
-              let frontApp = NSWorkspace.shared.frontmostApplication else {
+              let frontApp = targetApplication() else {
             return []
         }
         enableWebAccessibility(for: frontApp.processIdentifier)
@@ -643,11 +871,63 @@ final class ExecutorBridge {
         return results
     }
 
-    /// Locate a clickable UI element (button, link, menu item, text field) by natural label in the frontmost app.
+    /// On-Device Apple Silicon Vision OCR (`VNRecognizeTextRequest`) element locator (~60ms, zero network latency).
+    /// Finds exact logical screen centers of visible buttons/labels like "Compose", "Send", "Inbox" even in Canvas/Shadow DOM.
+    static func locateTextOnScreen(label rawLabel: String, in cgImage: CGImage, screenFrame: NSRect) -> (point: CGPoint, matchedText: String)? {
+        let needle = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return nil
+        }
+        guard let observations = request.results, !observations.isEmpty else { return nil }
+
+        var exactMatch: (CGPoint, String)?
+        var prefixMatch: (CGPoint, String)?
+        var containsMatch: (CGPoint, String)?
+
+        for obs in observations {
+            guard let top = obs.topCandidates(1).first else { continue }
+            let text = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = text.lowercased()
+            guard !low.isEmpty else { continue }
+
+            let box = obs.boundingBox
+            let centerX = screenFrame.origin.x + (box.origin.x + box.size.width / 2.0) * screenFrame.width
+            let centerY = (1.0 - (box.origin.y + box.size.height / 2.0)) * screenFrame.height
+            let pt = CGPoint(x: centerX, y: centerY)
+
+            if low == needle {
+                exactMatch = (pt, text)
+                break
+            } else if prefixMatch == nil && (low.hasPrefix(needle) || needle.hasPrefix(low)) {
+                prefixMatch = (pt, text)
+            } else if containsMatch == nil && (low.contains(needle) || needle.contains(low)) {
+                if let range = low.range(of: needle),
+                   let subBox = try? top.boundingBox(for: range)?.boundingBox {
+                    let sx = screenFrame.origin.x + (subBox.origin.x + subBox.size.width / 2.0) * screenFrame.width
+                    let sy = (1.0 - (subBox.origin.y + subBox.size.height / 2.0)) * screenFrame.height
+                    containsMatch = (CGPoint(x: sx, y: sy), text)
+                } else {
+                    containsMatch = (pt, text)
+                }
+            }
+        }
+        return exactMatch ?? prefixMatch ?? containsMatch
+    }
+
+    /// Locate a clickable UI element (button, link, menu item, text field) by natural label in the top non-AeroPilot app.
     /// Returns exact logical screen center, AXUIElement handle (for AXPress self-healing), and matched name.
     static func findElement(named rawLabel: String) -> (point: CGPoint, element: AXUIElement, title: String)? {
         guard isAccessibilityTrusted(prompt: false),
-              let frontApp = NSWorkspace.shared.frontmostApplication else {
+              let frontApp = targetApplication() else {
             return nil
         }
         enableWebAccessibility(for: frontApp.processIdentifier)

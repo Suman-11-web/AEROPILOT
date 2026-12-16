@@ -157,6 +157,18 @@ _PATTERNS: list[tuple[re.Pattern[str], str, list[str], str]] = [
      "Hello! I am AeroPilot, listening and ready."),
     (re.compile(r"^(quit|exit|close|shut\s*down|kill)\s+(yourself|self|aeropilot|aero\s*pilot)$", re.I),
      "quit_self", ["quit_self"], "Closing AeroPilot now."),
+    (re.compile(r"^(?:disable|hide|turn\s+off|remove|stop)\s+(?:your\s+|the\s+|my\s+|aeropilot\s+)?cursor$", re.I),
+     "cursor_off", ["cursor off"], "Cursor disabled."),
+    (re.compile(r"^(?:enable|show|turn\s+on|activate)\s+(?:your\s+|the\s+|my\s+|aeropilot\s+)?cursor$", re.I),
+     "cursor_on", ["cursor on"], "Cursor enabled."),
+    (re.compile(r"^(?:take\s+(?:a\s+)?|capture\s+(?:a\s+)?|save\s+(?:a\s+)?)?screenshot(?:\s+now)?$", re.I),
+     "screenshot", ["screenshot"], "Taking a screenshot."),
+    (re.compile(r"^(?:start|begin|enable)\s+(?:a\s+)?screen\s*record(?:ing)?$|^record\s+(?:my\s+|the\s+)?screen$", re.I),
+     "screen_record_start", ["screen_record start"], "Starting screen recording."),
+    (re.compile(r"^(?:stop|end|finish|disable)\s+(?:the\s+)?screen\s*record(?:ing)?$|^stop\s+recording(?:\s+screen)?$", re.I),
+     "screen_record_stop", ["screen_record stop"], "Stopping screen recording."),
+    (re.compile(r"^close\s+(?:this\s+|the\s+|current\s+)?window$", re.I),
+     "window_close", ["window close"], "Closing window."),
     (re.compile(r"^(?:check\s+|what(?:'s|\s+is)\s+(?:my\s+|the\s+)?|tell\s+me\s+(?:my\s+|the\s+)?)?(?:mac\s+)?battery(?:\s+percentage|\s+level|\s+status|\s+now)?$", re.I),
      "sysinfo_battery", ["sysinfo battery"], "Battery status"),
     (re.compile(r"^(?:what(?:'s|\s+is)?\s+(?:the\s+)?time(?:\s+is\s+it|\s+now|\s+right\s+now)?|check\s+(?:the\s+)?time|current\s+time|tell\s+me\s+(?:the\s+)?time(?:\s+now)?|time\s+now)$", re.I),
@@ -285,6 +297,18 @@ _RUN_ROUTINE_RE = re.compile(
     r"^(?:run|play|execute|start)\s+(?:the\s+)?routine[:\s]+(.{1,60})$",
     re.I,
 )
+_WINDOW_ARRANGE_RE = re.compile(
+    r"^(?:arrange|move|snap|align|put|place|tile|position)\s+(?:(?:the|my)\s+)?(.+?)\s+(?:in|to|at|on)\s+(?:the\s+)?(top\s*left|top\s*right|bottom\s*left|bottom\s*right|left(?:\s+half|\s+side)?|right(?:\s+half|\s+side)?|top(?:\s+half)?|bottom(?:\s+half)?|center|full\s*screen|maximize)$",
+    re.I,
+)
+_WINDOW_RESTORE_RE = re.compile(
+    r"^(?:open\s+minimized|restore\s+minimized|unminimize|restore)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
+    re.I,
+)
+_MINIMIZE_APP_RE = re.compile(
+    r"^minimize\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
+    re.I,
+)
 _CHAIN_SPLIT_RE = re.compile(r"\s*(?:,\s*then\s+|\s+and\s+then\s+|\s+then\s+)\s*", re.I)
 
 
@@ -371,6 +395,51 @@ def match_instant_command(
             commands=[f'screen_qa "{safe_q}"'],
             summary="Analyzing your screen",
         )
+
+    # Window arrangement: "arrange whatsapp in top left", "move chrome to bottom right", "snap window left"
+    m_arr = _WINDOW_ARRANGE_RE.match(cleaned)
+    if m_arr:
+        raw_target = m_arr.group(1).strip()
+        raw_pos = re.sub(r"\s+", "_", m_arr.group(2).strip().lower())
+        pos_map = {
+            "left_half": "left", "left_side": "left",
+            "right_half": "right", "right_side": "right",
+            "top_half": "top", "bottom_half": "bottom",
+            "full_screen": "maximize", "fullscreen": "maximize",
+        }
+        pos = pos_map.get(raw_pos, raw_pos)
+        clean_target = re.sub(r"\s+(?:app|window)$", "", raw_target, flags=re.I).strip()
+        app_arg = "" if clean_target.lower() in ("window", "this", "current", "active", "this window", "current window") else resolve_app_name(clean_target)
+        label = app_arg or "active window"
+        return InstantIntent(
+            kind="window_arrange",
+            commands=[f'window_arrange {pos} "{app_arg}"'],
+            summary=f"Arranged {label} to {pos.replace('_', ' ')}.",
+        )
+
+    # Open / restore minimized app window: "open minimized whatsapp", "restore chrome"
+    m_rest = _WINDOW_RESTORE_RE.match(cleaned)
+    if m_rest:
+        raw_app = m_rest.group(1).strip()
+        if raw_app.lower() not in ("window", "this", "current"):
+            app_name = resolve_app_name(raw_app)
+            return InstantIntent(
+                kind="window_restore",
+                commands=[f'window_restore "{app_name}"'],
+                summary=f"Restoring minimized {app_name}.",
+            )
+
+    # Minimize named app: "minimize whatsapp", "minimize chrome"
+    m_min_app = _MINIMIZE_APP_RE.match(cleaned)
+    if m_min_app:
+        raw_app = m_min_app.group(1).strip()
+        if raw_app.lower() not in ("window", "this", "current"):
+            app_name = resolve_app_name(raw_app)
+            return InstantIntent(
+                kind="window_minimize_app",
+                commands=[f'window minimize "{app_name}"'],
+                summary=f"Minimizing {app_name}.",
+            )
 
     for pattern, kind, cmds, summary in _PATTERNS:
         if pattern.match(cleaned):

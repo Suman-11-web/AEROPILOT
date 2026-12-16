@@ -58,6 +58,14 @@ if HAS_FASTAPI:
         op: str = Field(..., pattern="^(fix_grammar|summarize)$")
         text: str = Field(..., min_length=1, max_length=12000)
 
+    class VisionLocateRequest(BaseModel):
+        label: str = Field(..., min_length=1, max_length=200)
+        image_base64: str = Field(..., min_length=10)
+        active_app: str = ""
+        context_hint: str = ""
+        logical_width: float = 1440.0
+        logical_height: float = 900.0
+
     class ActRequest(BaseModel):
         command: str = Field(..., min_length=1)
         mode: str | None = None
@@ -230,6 +238,30 @@ def create_fastapi_app(
                 "results": [],
                 "error": err_msg,
             }
+
+    @app.post("/api/vision/locate", dependencies=[Depends(verify_token)])
+    def vision_locate(req: VisionLocateRequest) -> dict[str, Any]:
+        try:
+            img_bytes = base64.b64decode(req.image_base64)
+            frame = ScreenFrame(
+                image_bytes=img_bytes,
+                mime_type="image/jpeg",
+                logical_width=req.logical_width,
+                logical_height=req.logical_height,
+                active_app=req.active_app,
+            )
+            if hasattr(active_brain.provider, "locate_element"):
+                res = active_brain.provider.locate_element(req.label, frame, context_hint=req.context_hint)
+            else:
+                res = {"found": False, "x": 0.0, "y": 0.0, "label": req.label}
+            found = bool(res.get("found", False))
+            nx = max(0.0, min(1000.0, float(res.get("x", 0.0))))
+            ny = max(0.0, min(1000.0, float(res.get("y", 0.0))))
+            px = round((nx / 1000.0) * req.logical_width, 2)
+            py = round((ny / 1000.0) * req.logical_height, 2)
+            return {"ok": True, "found": found, "screen_point": [px, py], "norm": [nx, ny], "label": res.get("label", req.label)}
+        except Exception as exc:
+            return {"ok": False, "found": False, "error": str(exc)}
 
     @app.post("/api/clipboard/transform", dependencies=[Depends(verify_token)])
     def transform_clipboard(req: ClipboardTransformRequest) -> dict[str, Any]:

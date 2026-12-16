@@ -153,6 +153,39 @@ class GeminiProvider(PlannerProvider):
         result = self._generate_with_retry(prompt, frame=None).strip()
         return result or text
 
+    def locate_element(
+        self,
+        label: str,
+        frame: ScreenFrame | None,
+        context_hint: str = "",
+    ) -> dict[str, object]:
+        """Locate a UI button, icon, or Dock item using Gemini Vision structured JSON (0..1000 grid)."""
+        prompt = (
+            "You are a precision macOS UI element locator. Look at the attached screenshot.\n"
+            f"Target to find: {label}\n"
+            f"Context: {context_hint or 'Active macOS screen'}\n"
+            "Return ONLY valid JSON with normalized 0..1000 coordinates (x=0 left, x=1000 right, y=0 top, y=1000 bottom):\n"
+            '{"found": true, "x": 123, "y": 456, "label": "exact visible label"}\n'
+            'If the target is NOT visible anywhere in the screenshot, return: {"found": false, "x": 0, "y": 0, "label": ""}'
+        )
+        raw = self._generate_with_retry(prompt, frame).strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`").replace("json\n", "", 1).strip()
+        try:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start != -1 and end != -1:
+                raw = raw[start : end + 1]
+            data = json.loads(raw)
+            return {
+                "found": bool(data.get("found", False)),
+                "x": float(data.get("x", 0.0)),
+                "y": float(data.get("y", 0.0)),
+                "label": str(data.get("label", label)),
+            }
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return {"found": False, "x": 0.0, "y": 0.0, "label": label}
+
     def stream_plan(
         self,
         goal: str,

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-2.4.0}"
+VERSION="${1:-2.5.0}"
 APP_NAME="AeroPilot"
 BUILD_DIR="${ROOT_DIR}/app/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
@@ -24,6 +24,7 @@ swiftc -O -swift-version 6 \
   -framework CoreVideo \
   -framework ApplicationServices \
   -framework ScreenCaptureKit \
+  -framework Vision \
   -framework AVFoundation \
   -framework Speech \
   -framework Security \

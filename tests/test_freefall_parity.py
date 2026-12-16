@@ -360,6 +360,63 @@ class TestFreefallParity(unittest.TestCase):
         self.assertIn("gemini-2.5-flash-lite", models)
         self.assertIn("gemini-2.0-flash", models)
 
+    def test_v25_precision_and_window_controls(self) -> None:
+        from fastapi.testclient import TestClient
+        from aeropilot.api.app import create_fastapi_app
+
+        for phrase, expected in [
+            ("disable your cursor", "cursor off"),
+            ("hide cursor", "cursor off"),
+            ("enable your cursor", "cursor on"),
+            ("show cursor", "cursor on"),
+            ("take screenshot", "screenshot"),
+            ("take a screenshot", "screenshot"),
+            ("start screen recording", "screen_record start"),
+            ("stop screen recording", "screen_record stop"),
+            ("arrange whatsapp in top left", 'window_arrange top_left "WhatsApp"'),
+            ("move chrome to bottom right", 'window_arrange bottom_right "Google Chrome"'),
+            ("snap safari to top right", 'window_arrange top_right "Safari"'),
+            ("open minimized whatsapp", 'window_restore "WhatsApp"'),
+            ("restore minimized chrome", 'window_restore "Google Chrome"'),
+            ("minimize whatsapp", 'window minimize "WhatsApp"'),
+            ("close window", "window close"),
+        ]:
+            m = match_instant_command(phrase)
+            self.assertIsNotNone(m, f"Failed to match v2.5 phrase: {phrase}")
+            assert m is not None
+            self.assertIn(expected, m.commands, f"Got {m.commands} for {phrase}")
+
+        for raw in [
+            "cursor off",
+            "cursor on",
+            "screenshot",
+            "screen_record start",
+            "screen_record stop",
+            'window_arrange top_left "WhatsApp"',
+            'window_arrange bottom_right',
+            'window_restore "WhatsApp"',
+            'window minimize "WhatsApp"',
+        ]:
+            parsed = parse_command_line(raw)
+            self.assertIsNotNone(parsed, f"Failed to parse v2.5 DSL: {raw}")
+
+        brain = AgentBrain(config=AeroPilotConfig(provider="demo", mode="dry_run"), store=SQLiteStore(":memory:"))
+        app = create_fastapi_app(brain=brain, auth_token="")
+        client = TestClient(app)
+        resp = client.post(
+            "/api/vision/locate",
+            json={
+                "label": "Compose",
+                "active_app": "Google Chrome",
+                "logical_width": 1440,
+                "logical_height": 900,
+                "image_base64": "ZmFrZS1qcGVnLWJ5dGVzLWZvci10ZXN0",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIn("found", body)
+
 
 if __name__ == "__main__":
     unittest.main()

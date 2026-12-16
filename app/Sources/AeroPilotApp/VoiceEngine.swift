@@ -145,7 +145,11 @@ private final class VoiceAudioBridge: @unchecked Sendable {
             "fix grammar in my clipboard", "summarize my clipboard",
             "convert selected image to PNG", "zip selected files",
             "learn this routine", "stop learning", "run routine", "list routines",
-            "Spotlight", "stop listening"
+            "disable your cursor", "disable cursor", "hide cursor", "enable cursor", "show cursor",
+            "take screenshot", "capture screenshot", "start screen recording", "stop screen recording",
+            "arrange in top left", "arrange in top right", "arrange in bottom left", "arrange in bottom right",
+            "move to left", "move to right", "open minimized", "restore minimized", "minimize window",
+            "maximize window", "close window", "Spotlight", "stop listening", "yes open in browser"
         ]
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true

@@ -71,8 +71,69 @@ final class ScreenStreamer {
         timer = nil
     }
 
+    /// Capture a single crisp ScreenCaptureKit CGImage (excluding AeroPilot's own overlays)
+    /// for on-device Apple Vision OCR (`VNRecognizeTextRequest`) and desktop screenshots.
+    func captureSingleCGImage() async -> CGImage? {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first else { return nil }
+            let excludedApps = content.applications.filter { excludedBundleIDs.contains($0.bundleIdentifier) }
+            let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+            let screen = NSScreen.main
+            let logicalW = Double(screen?.frame.width ?? CGFloat(display.width))
+            let logicalH = Double(screen?.frame.height ?? CGFloat(display.height))
+            let scale = Double(screen?.backingScaleFactor ?? 2.0)
+
+            let cfg = SCStreamConfiguration()
+            cfg.width = max(1, Int(logicalW * scale))
+            cfg.height = max(1, Int(logicalH * scale))
+            cfg.showsCursor = false
+            cfg.capturesAudio = false
+
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Save a full-resolution PNG screenshot directly to ~/Desktop using ScreenCaptureKit (with screencapture fallback).
+    func saveScreenshotToDesktop() async -> (Bool, String) {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let fileName = "AeroPilot-Screenshot-\(fmt.string(from: Date())).png"
+        let desktopURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop")
+            .appendingPathComponent(fileName)
+
+        if let cgImage = await captureSingleCGImage() {
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            if let pngData = rep.representation(using: .png, properties: [:]) {
+                do {
+                    try pngData.write(to: desktopURL, options: .atomic)
+                    return (true, "Saved screenshot to your Desktop as \(fileName).")
+                } catch {
+                    // Fall through to screencapture CLI
+                }
+            }
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = ["-x", "-t", "png", desktopURL.path]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: desktopURL.path) {
+                return (true, "Saved screenshot to your Desktop as \(fileName).")
+            }
+        } catch {
+            return (false, "Could not save screenshot: \(error.localizedDescription)")
+        }
+        return (false, "Could not capture screenshot. Please check Screen Recording permission in System Settings.")
+    }
+
     /// Capture a single crisp ScreenCaptureKit JPEG (excluding AeroPilot's own overlays)
-    /// and return it as a base64 string for instant Gemini Vision grounding & Screen Q&A.
+    /// and return it as a base64 string for instant Vision grounding & Screen Q&A.
     func captureSingleFrameBase64() async -> String? {
         do {
             let (jpegData, _, _, _, _, _, _, _) = try await captureJPEGPayload()
