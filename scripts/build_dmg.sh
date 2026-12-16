@@ -40,8 +40,18 @@ echo "==> [2/5] Embedding Python Brain into ${APP_NAME}.app/Contents/Resources/b
 cp -R "${ROOT_DIR}/aeropilot" "${APP_BUNDLE}/Contents/Resources/brain/aeropilot"
 find "${APP_BUNDLE}/Contents/Resources/brain" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 
-echo "==> [3/5] Ad-hoc signing ${APP_NAME}.app..."
-codesign --force --deep --sign - "${APP_BUNDLE}" || true
+echo "==> [3/5] Signing ${APP_NAME}.app..."
+SIGN_IDENTITY="${AEROPILOT_SIGN_IDENTITY:-}"
+if [ -z "${SIGN_IDENTITY}" ]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/AeroPilot|Apple Development|Developer ID Application/{print $2; exit}' || true)"
+fi
+if [ -n "${SIGN_IDENTITY}" ]; then
+  echo "Using stable signing identity: ${SIGN_IDENTITY}"
+  codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}" || codesign --force --deep --sign - "${APP_BUNDLE}" || true
+else
+  echo "No local signing certificate found — using ad-hoc signature"
+  codesign --force --deep --sign - "${APP_BUNDLE}" || true
+fi
 
 echo "==> [4/5] Staging drag-to-Applications DMG layout..."
 mkdir -p "${STAGE_DIR}"

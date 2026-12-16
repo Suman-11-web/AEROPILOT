@@ -503,14 +503,22 @@ final class AeroAppState: ObservableObject {
         submitCommand(text)
     }
 
+    /// Silent, non-prompting permission check safe to call on startup and timers.
+    /// Never invokes SCShareableContent (which triggers repeated macOS Screen Recording dialogs).
     func refreshPermissions() {
-        let preflight = CGPreflightScreenCaptureAccess()
-        if preflight { hasScreenPermission = true }
+        hasScreenPermission = CGPreflightScreenCaptureAccess()
         hasAccessibilityPermission = AXIsProcessTrusted()
         hasMicPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        Task { @MainActor [weak self] in
-            let live = await ScreenStreamer.verifyLivePermission()
-            self?.hasScreenPermission = live
+    }
+
+    /// Explicit live verification only when user clicks "Refresh Status" and preflight already reports granted.
+    func refreshPermissionsWithLiveCheck() {
+        refreshPermissions()
+        if hasScreenPermission {
+            Task { @MainActor [weak self] in
+                let live = await ScreenStreamer.verifyLivePermission()
+                self?.hasScreenPermission = live
+            }
         }
     }
 
