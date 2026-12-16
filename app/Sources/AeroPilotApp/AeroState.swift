@@ -1045,6 +1045,23 @@ final class AeroAppState: ObservableObject {
                                 log("INFO", clickMsg)
                                 spokenLines.append(clickMsg)
 
+                            case "search_in_app":
+                                let query = (args["query"] as? String) ?? ""
+                                let cg = await screenStreamer.captureSingleCGImage()
+                                let (ok, msg, hitPt) = ExecutorBridge.searchInActiveApp(query: query, screenFrame: screenFrame, cgImage: cg)
+                                glideCursorIfEnabled(to: hitPt ?? centerPt, label: "Search: \(query)", accent: AeroPalette.cyan, clickPulse: hitPt != nil, moveRealMouse: false)
+                                log(ok ? "INFO" : "WARN", msg)
+                                spokenLines.append(msg)
+
+                            case "fill_field":
+                                let fieldLbl = (args["field"] as? String) ?? ""
+                                let val = (args["value"] as? String) ?? ""
+                                let cg = await screenStreamer.captureSingleCGImage()
+                                let (ok, msg, hitPt) = ExecutorBridge.fillField(label: fieldLbl, value: val, screenFrame: screenFrame, cgImage: cg)
+                                glideCursorIfEnabled(to: hitPt ?? centerPt, label: "Fill \(fieldLbl)", accent: AeroPalette.emerald, clickPulse: hitPt != nil, moveRealMouse: false)
+                                log(ok ? "INFO" : "WARN", msg)
+                                spokenLines.append(msg)
+
                             case "click":
                                 if let pt = screenPt {
                                     let lbl = (args["label"] as? String) ?? "Click"
@@ -1180,19 +1197,11 @@ final class AeroAppState: ObservableObject {
                                 let op = (args["op"] as? String) ?? "minimize"
                                 let targetApp = (args["app"] as? String) ?? ""
                                 let appOpt = targetApp.isEmpty ? nil : targetApp
-                                if let tlPt = ExecutorBridge.trafficLightButtonPoint(for: op, appName: appOpt) {
-                                    glideCursorIfEnabled(to: tlPt, label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true, moveRealMouse: true) {
-                                        ExecutorBridge.click(at: tlPt, speed: .instant)
-                                    }
-                                    let labelApp = appOpt ?? frontApp
-                                    spokenLines.append("\(op.capitalized)d \(labelApp).")
-                                } else {
-                                    glideCursorIfEnabled(to: CGPoint(x: 68, y: 48), label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true, moveRealMouse: false) {
-                                        ExecutorBridge.controlWindow(op, appName: appOpt)
-                                    }
-                                    let labelApp = appOpt ?? frontApp
-                                    spokenLines.append("\(op.capitalized)d \(labelApp).")
-                                }
+                                let visualPt = ExecutorBridge.trafficLightButtonPoint(for: op, appName: appOpt) ?? CGPoint(x: 68, y: 48)
+                                glideCursorIfEnabled(to: visualPt, label: "Window: \(op)", accent: AeroPalette.cobalt, clickPulse: true, moveRealMouse: false)
+                                let (ok, msg) = ExecutorBridge.controlWindow(op, appName: appOpt)
+                                log(ok ? "INFO" : "WARN", msg)
+                                spokenLines.append(msg)
                             default:
                                 break
                             }

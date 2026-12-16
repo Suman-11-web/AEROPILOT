@@ -243,8 +243,13 @@ class SafetyGate:
             )
 
         # 4. Tier-1 hard blocks on typed text & terminal commands (with shell obfuscation normalization)
-        if cmd.kind in ("type", "run_terminal"):
-            raw_text = str(cmd.args.get("text", cmd.args.get("command", "")))
+        if cmd.kind in ("type", "run_terminal", "search_in_app", "fill_field"):
+            raw_text = str(
+                cmd.args.get(
+                    "text",
+                    cmd.args.get("command", cmd.args.get("value", cmd.args.get("query", ""))),
+                )
+            )
             normalized = normalize_shell_text(raw_text)
             for candidate in (raw_text, normalized):
                 for pattern, message in HARD_BLOCK_PATTERNS:
@@ -255,7 +260,7 @@ class SafetyGate:
                             risk_score=1.0,
                             tier="tier1_hard_block",
                         )
-            if ("\n" in raw_text or "\r" in raw_text) and self.confirmations_enabled:
+            if cmd.kind in ("type", "run_terminal") and ("\n" in raw_text or "\r" in raw_text) and self.confirmations_enabled:
                 return SafetyVerdict(
                     decision=SafetyDecision.CONFIRM,
                     reason="Multiline text presses Return mid-input — confirmation required",

@@ -262,8 +262,11 @@ class TestFreefallParity(unittest.TestCase):
             self.assertIn(expected_cmd, matched.commands, f"Mismatch for {phrase}: {matched.commands}")
 
     def test_fastapi_tasks_endpoint_http_200(self) -> None:
-        from fastapi.testclient import TestClient
-        from aeropilot.api.app import create_fastapi_app
+        try:
+            from fastapi.testclient import TestClient
+            from aeropilot.api.app import create_fastapi_app
+        except ImportError:
+            self.skipTest("fastapi/httpx not installed in this Python environment")
 
         brain = AgentBrain(config=AeroPilotConfig(provider="demo", mode="dry_run"), store=SQLiteStore(":memory:"))
         app = create_fastapi_app(brain=brain, auth_token="")
@@ -361,9 +364,6 @@ class TestFreefallParity(unittest.TestCase):
         self.assertIn("gemini-2.0-flash", models)
 
     def test_v25_precision_and_window_controls(self) -> None:
-        from fastapi.testclient import TestClient
-        from aeropilot.api.app import create_fastapi_app
-
         for phrase, expected in [
             ("disable your cursor", "cursor off"),
             ("hide cursor", "cursor off"),
@@ -393,14 +393,38 @@ class TestFreefallParity(unittest.TestCase):
             "screen_record start",
             "screen_record stop",
             'window_arrange top_left "WhatsApp"',
-            'window_arrange bottom_right',
+            "window_arrange bottom_right",
             'window_restore "WhatsApp"',
             'window minimize "WhatsApp"',
+            'search_in_app "python"',
+            'fill_field "Subject" "Project Update"',
         ]:
             parsed = parse_command_line(raw)
-            self.assertIsNotNone(parsed, f"Failed to parse v2.5 DSL: {raw}")
+            self.assertIsNotNone(parsed, f"Failed to parse DSL: {raw}")
 
+        # Regression test: non-instant task with populated ElementStore must not raise AttributeError
         brain = AgentBrain(config=AeroPilotConfig(provider="demo", mode="dry_run"), store=SQLiteStore(":memory:"))
+        brain.ingest_ax_tree(
+            [{"role": "AXButton", "title": "Compose", "x": 100, "y": 140, "w": 80, "h": 32}],
+            app_name="Google Chrome",
+            frame_seq=1,
+        )
+        self.assertIsNotNone(brain.elements.latest)
+        self.assertIs(brain.elements.current, brain.elements.latest)
+        task, stream = brain.stream_task("summarize the open document and save it", mode="dry_run")
+        _ = list(stream)
+        saved = brain.tasks.get_task(task.task_id)
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertNotEqual(saved.get("status"), "failed")
+        self.assertNotIn("has no attribute 'current'", str(saved.get("error", "")))
+
+        try:
+            from fastapi.testclient import TestClient
+            from aeropilot.api.app import create_fastapi_app
+        except ImportError:
+            return
+
         app = create_fastapi_app(brain=brain, auth_token="")
         client = TestClient(app)
         resp = client.post(
@@ -417,21 +441,75 @@ class TestFreefallParity(unittest.TestCase):
         body = resp.json()
         self.assertIn("found", body)
 
-        # Regression test: non-instant task with populated ElementStore must not raise AttributeError
-        brain.ingest_ax_tree(
-            [{"role": "AXButton", "title": "Compose", "x": 100, "y": 140, "w": 80, "h": 32}],
-            app_name="Google Chrome",
-            frame_seq=1,
-        )
-        self.assertIsNotNone(brain.elements.latest)
-        self.assertIs(brain.elements.current, brain.elements.latest)
-        task, stream = brain.stream_task("summarize the open document and save it", mode="dry_run")
-        _ = list(stream)
-        saved = brain.tasks.get_task(task.task_id)
-        self.assertIsNotNone(saved)
-        assert saved is not None
-        self.assertNotEqual(saved.get("status"), "failed")
-        self.assertNotIn("has no attribute 'current'", str(saved.get("error", "")))
+    def test_v303_in_app_search_window_align_copy_paste_fill_and_email(self) -> None:
+        # 1. Plain "search python" must search inside the active app (e.g. YouTube), NOT hijack to Safari!
+        m_yt = match_instant_command("search python")
+        self.assertIsNotNone(m_yt)
+        assert m_yt is not None
+        self.assertEqual(m_yt.kind, "search_in_app")
+        self.assertEqual(m_yt.commands, ['search_in_app "python"'])
+
+        m_yt2 = match_instant_command("search python on youtube")
+        self.assertIsNotNone(m_yt2)
+        assert m_yt2 is not None
+        self.assertEqual(m_yt2.commands, ['search_in_app "python"'])
+
+        # Explicit "google <q>" still opens web search
+        m_goog = match_instant_command("google python")
+        self.assertIsNotNone(m_goog)
+        assert m_goog is not None
+        self.assertEqual(m_goog.kind, "search_web")
+
+        # 2. Short & natural window alignment + minimize
+        for phrase, expected in [
+            ("align left", 'window_arrange left ""'),
+            ("align right", 'window_arrange right ""'),
+            ("move top", 'window_arrange top ""'),
+            ("snap bottom", 'window_arrange bottom ""'),
+            ("top left", 'window_arrange top_left ""'),
+            ("bottom right", 'window_arrange bottom_right ""'),
+            ("align chrome left", 'window_arrange left "Google Chrome"'),
+            ("minimize this app", "window minimize"),
+            ("minimize this window", "window minimize"),
+        ]:
+            m = match_instant_command(phrase)
+            self.assertIsNotNone(m, f"Failed to match window phrase: {phrase}")
+            assert m is not None
+            self.assertIn(expected, m.commands, f"Got {m.commands} for {phrase}")
+
+        # 3. Copy / paste / fill details / compose & send email
+        for phrase, expected in [
+            ("copy this text", "hotkey cmd+c"),
+            ("copy the text", "hotkey cmd+c"),
+            ("copy all text", "hotkey cmd+c"),
+            ("paste here", "hotkey cmd+v"),
+            ("paste text", "hotkey cmd+v"),
+            ("fill subject with Project Update", 'fill_field "subject" "Project Update"'),
+            ("enter alice@example.com in to", 'fill_field "to" "alice@example.com"'),
+            ("compose email", 'click_element "Compose"'),
+            ("send email", 'click_element "Send"'),
+        ]:
+            m = match_instant_command(phrase)
+            self.assertIsNotNone(m, f"Failed to match edit/email phrase: {phrase}")
+            assert m is not None
+            self.assertIn(expected, m.commands, f"Got {m.commands} for {phrase}")
+
+        m_comp = match_instant_command("compose email to alice@example.com subject Hello body Meeting at 5")
+        self.assertIsNotNone(m_comp)
+        assert m_comp is not None
+        self.assertIn('click_element "Compose"', m_comp.commands)
+        self.assertIn('fill_field "To" "alice@example.com"', m_comp.commands)
+        self.assertIn('fill_field "Subject" "Hello"', m_comp.commands)
+        self.assertIn('fill_field "Message Body" "Meeting at 5"', m_comp.commands)
+
+        # SafetyGate allows safe search/fill and blocks destructive shell payloads
+        gate = SafetyGate(confirmations_enabled=True)
+        safe_s = parse_command_line('search_in_app "python"')
+        assert safe_s is not None
+        self.assertEqual(gate.evaluate(safe_s).decision, SafetyDecision.ALLOW)
+        bad_f = parse_command_line('fill_field "Command" "sudo rm -rf /"')
+        assert bad_f is not None
+        self.assertEqual(gate.evaluate(bad_f).decision, SafetyDecision.BLOCK)
 
 
 if __name__ == "__main__":

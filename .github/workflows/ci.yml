@@ -25,6 +25,9 @@ jobs:
           swift --version
           python3 --version
 
+      - name: Install Python test dependencies
+        run: python3 -m pip install --quiet fastapi httpx pydantic
+
       - name: Run Python Brain automated test suite
         run: make test
 

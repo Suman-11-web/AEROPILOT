@@ -138,6 +138,19 @@ def parse_command_line(line: str) -> ActionCommand | None:
         label = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
         return ActionCommand(kind="click_element", args={"label": label}, raw_line=cleaned)
 
+    if verb == "search_in_app":
+        if len(tokens) < 2:
+            return None
+        query = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="search_in_app", args={"query": query}, raw_line=cleaned)
+
+    if verb == "fill_field":
+        if len(tokens) < 3:
+            return None
+        field_name = tokens[1]
+        value = tokens[2] if len(tokens) == 3 else " ".join(tokens[2:])
+        return ActionCommand(kind="fill_field", args={"field": field_name, "value": value}, raw_line=cleaned)
+
     if verb == "workspace":
         if len(tokens) < 2:
             return None

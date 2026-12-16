@@ -232,21 +232,24 @@ _PATTERNS: list[tuple[re.Pattern[str], str, list[str], str]] = [
     (re.compile(r"^new\s+tab$", re.I), "new_tab", ["hotkey cmd+t"], "Opened new tab"),
     (re.compile(r"^close\s+tab$", re.I), "close_tab", ["hotkey cmd+w"], "Closed current tab"),
     (re.compile(r"^new\s+window$", re.I), "new_window", ["hotkey cmd+n"], "Opened new window"),
-    (re.compile(r"^minimize(\s+window)?$", re.I), "minimize", ["window minimize"], "Minimized window"),
-    (re.compile(r"^(maximize|full\s*screen)(\s+window)?$", re.I), "maximize", ["window maximize"], "Maximized window"),
-    (re.compile(r"^restore(\s+window)?$", re.I), "restore", ["window restore"], "Restored window"),
+    (re.compile(r"^minimize(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "minimize", ["window minimize"], "Minimized window"),
+    (re.compile(r"^(?:maximize|full\s*screen)(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "maximize", ["window maximize"], "Maximized window"),
+    (re.compile(r"^restore(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "restore", ["window restore"], "Restored window"),
     (re.compile(r"^(go\s+)?back$", re.I), "nav_back", ["hotkey cmd+["], "Navigated back"),
     (re.compile(r"^(go\s+)?forward$", re.I), "nav_forward", ["hotkey cmd+]"], "Navigated forward"),
     (re.compile(r"^(reload|refresh)(\s+page)?$", re.I), "reload", ["hotkey cmd+r"], "Reloaded page"),
-    (re.compile(r"^copy(\s+that)?$", re.I), "copy", ["hotkey cmd+c"], "Copied selection"),
-    (re.compile(r"^cut(\s+that)?$", re.I), "cut", ["hotkey cmd+x"], "Cut selection"),
-    (re.compile(r"^paste(\s+that)?$", re.I), "paste", ["hotkey cmd+v"], "Pasted clipboard"),
+    (re.compile(r"^copy\s+all(?:\s+text)?$", re.I), "copy_all", ["hotkey cmd+a", "wait 120", "hotkey cmd+c"], "Copied all text"),
+    (re.compile(r"^copy(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "copy", ["hotkey cmd+c"], "Copied selection"),
+    (re.compile(r"^cut(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "cut", ["hotkey cmd+x"], "Cut selection"),
+    (re.compile(r"^paste(?:\s+(?:that|this|it|here|text|the\s+text|clipboard|from\s+clipboard))?$", re.I), "paste", ["hotkey cmd+v"], "Pasted clipboard"),
     (re.compile(r"^undo(\s+that)?$", re.I), "undo", ["hotkey cmd+z"], "Undid last action"),
     (re.compile(r"^redo(\s+that)?$", re.I), "redo", ["hotkey cmd+shift+z"], "Redid last action"),
-    (re.compile(r"^select\s+all$", re.I), "select_all", ["hotkey cmd+a"], "Selected all"),
+    (re.compile(r"^select\s+all(?:\s+text)?$", re.I), "select_all", ["hotkey cmd+a"], "Selected all"),
     (re.compile(r"^zoom\s+in$", re.I), "zoom_in", ["hotkey cmd+="], "Zoomed in"),
     (re.compile(r"^zoom\s+out$", re.I), "zoom_out", ["hotkey cmd+-"], "Zoomed out"),
     (re.compile(r"^(find|search\s+page)$", re.I), "find", ["hotkey cmd+f"], "Opened Find"),
+    (re.compile(r"^(?:compose|write|start|new)\s+(?:a\s+|an\s+|new\s+)?(?:email|mail)$", re.I), "compose_email", ['click_element "Compose"'], "Opening email composer."),
+    (re.compile(r"^send\s+(?:this\s+|the\s+)?(?:email|mail)$", re.I), "send_email", ['click_element "Send"'], "Clicking Send."),
     (re.compile(r"^clear\s+(drawings?|overlay|screen|annotations?)$", re.I), "clear_draw", ["annotate clear", 'say "Cleared all drawings."'], "Cleared all drawings."),
     (re.compile(r"^press\s+(enter|return)$", re.I), "return", ["hotkey return"], "Pressed Return"),
     (re.compile(r"^press\s+escape$", re.I), "escape", ["hotkey escape"], "Pressed Escape"),
@@ -256,8 +259,24 @@ _OPEN_AND_SEARCH_RE = re.compile(
     r"^(?:open|launch)\s+(google\s+chrome|chrome|safari|arc|firefox|brave)\s+(?:and\s+)?(?:search(?:\s+for)?|go\s+to|open)\s+(.+)$",
     re.I,
 )
-_SEARCH_WEB_RE = re.compile(
-    r"^(?:search(?:\s+for)?|google)\s+(.+?)(?:\s+(?:on|in)\s+(google\s+chrome|chrome|safari|arc|firefox|brave))?$",
+_SEARCH_BROWSER_RE = re.compile(
+    r"^(?:google\s+(.+?)(?:\s+(?:on|in)\s+(google\s+chrome|chrome|safari|arc|firefox|brave))?|search(?:\s+for)?\s+(.+?)\s+(?:on|in)\s+(google\s+chrome|chrome|safari|arc|firefox|brave))$",
+    re.I,
+)
+_SEARCH_IN_APP_RE = re.compile(
+    r"^search(?:\s+for)?\s+(.+?)(?:\s+(?:on|in)\s+(?:youtube|this\s+app|this\s+window|here|the\s+app))?$",
+    re.I,
+)
+_COMPOSE_EMAIL_DETAILS_RE = re.compile(
+    r"^(?:compose|write|send|draft)\s+(?:a\s+|an\s+|new\s+)?(?:email|mail)\s+to\s+([^\s,;]+(?:\s+[^\s,;]+)?)(?:\s+(?:with\s+)?subject\s+(.+?))?(?:\s+(?:body|message|saying)\s+(.+))?$",
+    re.I,
+)
+_FILL_FIELD_RE = re.compile(
+    r"^(?:fill(?:\s+in)?|set)\s+(?:the\s+)?(.+?)(?:\s+field|\s+box)?\s+(?:with|to|as)\s+(.+)$",
+    re.I,
+)
+_ENTER_IN_FIELD_RE = re.compile(
+    r"^(?:enter|type|put|write)\s+(.+?)\s+(?:in|into)\s+(?:the\s+)?(.+?)(?:\s+field|\s+box)?$",
     re.I,
 )
 _OPEN_SITE_IN_BROWSER_RE = re.compile(
@@ -297,8 +316,13 @@ _RUN_ROUTINE_RE = re.compile(
     r"^(?:run|play|execute|start)\s+(?:the\s+)?routine[:\s]+(.{1,60})$",
     re.I,
 )
+_POS_GROUP = r"(top\s*left|top\s*right|bottom\s*left|bottom\s*right|left(?:\s+half|\s+side)?|right(?:\s+half|\s+side)?|top(?:\s+half)?|bottom(?:\s+half)?|center|full\s*screen|maximize)"
 _WINDOW_ARRANGE_RE = re.compile(
-    r"^(?:arrange|move|snap|align|put|place|tile|position)\s+(?:(?:the|my)\s+)?(.+?)\s+(?:in|to|at|on)\s+(?:the\s+)?(top\s*left|top\s*right|bottom\s*left|bottom\s*right|left(?:\s+half|\s+side)?|right(?:\s+half|\s+side)?|top(?:\s+half)?|bottom(?:\s+half)?|center|full\s*screen|maximize)$",
+    rf"^(?:arrange|move|snap|align|put|place|tile|position)\s+(?:(?:the|my|this|current|active)\s+)?(.+?)\s+(?:(?:in|to|at|on)\s+)?(?:the\s+)?{_POS_GROUP}$",
+    re.I,
+)
+_WINDOW_ALIGN_SHORT_RE = re.compile(
+    rf"^(?:(?:arrange|move|snap|align|tile|position)\s+(?:(?:this|the|current|active)\s+)?(?:(?:window|app)\s+)?(?:(?:in|to|at|on)\s+)?(?:the\s+)?|window\s+)?{_POS_GROUP}(?:\s+window)?$",
     re.I,
 )
 _WINDOW_RESTORE_RE = re.compile(
@@ -316,6 +340,17 @@ def is_stop_utterance(text: str) -> bool:
     """Return True if spoken or typed text is an immediate stop directive."""
     cleaned = re.sub(r"[.!?,]+$", "", text.strip())
     return bool(_STOP_RE.match(cleaned))
+
+
+def _normalize_window_pos(raw: str) -> str:
+    raw_pos = re.sub(r"\s+", "_", raw.strip().lower())
+    pos_map = {
+        "left_half": "left", "left_side": "left",
+        "right_half": "right", "right_side": "right",
+        "top_half": "top", "bottom_half": "bottom",
+        "full_screen": "maximize", "fullscreen": "maximize",
+    }
+    return pos_map.get(raw_pos, raw_pos)
 
 
 def _build_url_for_query(query: str, *, force_search: bool = False) -> str:
@@ -396,20 +431,23 @@ def match_instant_command(
             summary="Analyzing your screen",
         )
 
-    # Window arrangement: "arrange whatsapp in top left", "move chrome to bottom right", "snap window left"
+    # Short window alignment: "align left", "move right", "top left", "snap bottom right", "align window left"
+    m_align_short = _WINDOW_ALIGN_SHORT_RE.match(cleaned)
+    if m_align_short and cleaned.lower() not in ("maximize", "full screen", "fullscreen", "center"):
+        pos = _normalize_window_pos(m_align_short.group(1))
+        return InstantIntent(
+            kind="window_arrange",
+            commands=[f'window_arrange {pos} ""'],
+            summary=f"Arranged active window to {pos.replace('_', ' ')}.",
+        )
+
+    # Window arrangement: "arrange whatsapp in top left", "move chrome to bottom right", "align safari left"
     m_arr = _WINDOW_ARRANGE_RE.match(cleaned)
     if m_arr:
         raw_target = m_arr.group(1).strip()
-        raw_pos = re.sub(r"\s+", "_", m_arr.group(2).strip().lower())
-        pos_map = {
-            "left_half": "left", "left_side": "left",
-            "right_half": "right", "right_side": "right",
-            "top_half": "top", "bottom_half": "bottom",
-            "full_screen": "maximize", "fullscreen": "maximize",
-        }
-        pos = pos_map.get(raw_pos, raw_pos)
+        pos = _normalize_window_pos(m_arr.group(2))
         clean_target = re.sub(r"\s+(?:app|window)$", "", raw_target, flags=re.I).strip()
-        app_arg = "" if clean_target.lower() in ("window", "this", "current", "active", "this window", "current window") else resolve_app_name(clean_target)
+        app_arg = "" if clean_target.lower() in ("window", "app", "this", "current", "active", "this window", "current window", "this app") else resolve_app_name(clean_target)
         label = app_arg or "active window"
         return InstantIntent(
             kind="window_arrange",
@@ -421,7 +459,7 @@ def match_instant_command(
     m_rest = _WINDOW_RESTORE_RE.match(cleaned)
     if m_rest:
         raw_app = m_rest.group(1).strip()
-        if raw_app.lower() not in ("window", "this", "current"):
+        if raw_app.lower() not in ("window", "this", "current", "active", "app"):
             app_name = resolve_app_name(raw_app)
             return InstantIntent(
                 kind="window_restore",
@@ -433,7 +471,7 @@ def match_instant_command(
     m_min_app = _MINIMIZE_APP_RE.match(cleaned)
     if m_min_app:
         raw_app = m_min_app.group(1).strip()
-        if raw_app.lower() not in ("window", "this", "current"):
+        if raw_app.lower() not in ("window", "this", "current", "active", "app", "this window", "this app", "current window"):
             app_name = resolve_app_name(raw_app)
             return InstantIntent(
                 kind="window_minimize_app",
@@ -449,6 +487,51 @@ def match_instant_command(
                 if len(parts) == 5:
                     resolved[0] = f"scroll {parts[1]} {parts[2]} {pointer_norm[0]} {pointer_norm[1]}"
             return InstantIntent(kind=kind, commands=resolved, summary=summary)
+
+    # Compose email with details: "compose email to alice@example.com subject Hello body How are you"
+    m_email = _COMPOSE_EMAIL_DETAILS_RE.match(cleaned)
+    if m_email:
+        to_addr = (m_email.group(1) or "").strip().replace('"', "'")
+        subj = (m_email.group(2) or "").strip().replace('"', "'")
+        body = (m_email.group(3) or "").strip().replace('"', "'")
+        cmds = ['click_element "Compose"', "wait 900"]
+        if to_addr:
+            cmds.append(f'fill_field "To" "{to_addr}"')
+            cmds.append("wait 250")
+        if subj:
+            cmds.append(f'fill_field "Subject" "{subj}"')
+            cmds.append("wait 250")
+        if body:
+            cmds.append(f'fill_field "Message Body" "{body}"')
+        return InstantIntent(
+            kind="compose_email_details",
+            commands=cmds,
+            summary=f"Composing email to {to_addr}.",
+        )
+
+    # Fill form field: "fill subject with Project Update", "fill to with john@example.com"
+    m_fill = _FILL_FIELD_RE.match(cleaned)
+    if m_fill:
+        field_lbl = m_fill.group(1).strip().strip('"').strip("'").replace('"', "'")
+        val = m_fill.group(2).strip().strip('"').strip("'").replace('"', "'")
+        if field_lbl.lower() not in ("volume", "brightness"):
+            return InstantIntent(
+                kind="fill_field",
+                commands=[f'fill_field "{field_lbl}" "{val}"'],
+                summary=f"Filling {field_lbl}.",
+            )
+
+    # Enter / Type in field: "enter hello@gmail.com in to", "type python in search"
+    m_enter = _ENTER_IN_FIELD_RE.match(cleaned)
+    if m_enter:
+        val = m_enter.group(1).strip().strip('"').strip("'").replace('"', "'")
+        field_lbl = m_enter.group(2).strip().strip('"').strip("'").replace('"', "'")
+        if field_lbl.lower() not in ("terminal",):
+            return InstantIntent(
+                kind="fill_field",
+                commands=[f'fill_field "{field_lbl}" "{val}"'],
+                summary=f"Entering text in {field_lbl}.",
+            )
 
     # Explicit browser + search: "open google chrome search Instagram"
     m_search = _OPEN_AND_SEARCH_RE.match(cleaned)
@@ -466,11 +549,12 @@ def match_instant_command(
             summary=f"Opened {browser} and searched for {query}.",
         )
 
-    # Explicit web search in browser: "search Instagram in Safari" or "search SwiftUI"
-    m_web = _SEARCH_WEB_RE.match(cleaned)
+    # Explicit browser web search: "search Instagram in Safari" or "google SwiftUI"
+    m_web = _SEARCH_BROWSER_RE.match(cleaned)
     if m_web:
-        query = m_web.group(1).strip()
-        browser = resolve_app_name(m_web.group(2)) if m_web.group(2) else "Safari"
+        query = (m_web.group(1) or m_web.group(3) or "").strip()
+        raw_browser = m_web.group(2) or m_web.group(4)
+        browser = resolve_app_name(raw_browser) if raw_browser else "Safari"
         url = _build_url_for_query(query, force_search=True)
         return InstantIntent(
             kind="search_web",
@@ -480,6 +564,17 @@ def match_instant_command(
             ],
             summary=f"Searching for {query} in {browser}.",
         )
+
+    # In-app search: "search python" searches inside the active window (YouTube, Chrome, Finder, Mail, Notes, etc.)
+    m_in_app = _SEARCH_IN_APP_RE.match(cleaned)
+    if m_in_app:
+        query = m_in_app.group(1).strip().replace('"', "'")
+        if query:
+            return InstantIntent(
+                kind="search_in_app",
+                commands=[f'search_in_app "{query}"'],
+                summary=f"Searching for {query} in the active app.",
+            )
 
     # Explicit site in browser: "open Instagram in Safari"
     m_site_browser = _OPEN_SITE_IN_BROWSER_RE.match(cleaned)

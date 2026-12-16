@@ -568,11 +568,22 @@ final class ExecutorBridge {
         return CGPoint(x: pt.x + sz.width / 2, y: pt.y + sz.height / 2)
     }
 
+    /// Ensure the top non-AeroPilot app has keyboard focus before sending CGEvents (Cmd+C, Cmd+V, typing, etc.).
+    @discardableResult
+    static func activateTargetAppIfNeeded(named rawName: String? = nil) -> NSRunningApplication? {
+        guard let app = targetApplication(named: rawName) else { return nil }
+        let myBundle = Bundle.main.bundleIdentifier ?? "in.thesuman.aeropilot"
+        let currentFront = NSWorkspace.shared.frontmostApplication
+        if currentFront?.processIdentifier != app.processIdentifier || currentFront?.bundleIdentifier == myBundle {
+            app.unhide()
+            app.activate(options: [])
+            usleep(100_000)
+        }
+        return app
+    }
+
     /// Arrange any app (or active window) to top-left, top-right, bottom-left, bottom-right, halves, maximize, or center.
     static func arrangeWindow(appName: String?, position: String) -> (Bool, String) {
-        guard isAccessibilityTrusted(prompt: false) else {
-            return (false, "Accessibility permission is required to move and resize windows.")
-        }
         guard let app = targetApplication(named: appName) else {
             let label = (appName?.isEmpty == false) ? appName! : "active window"
             return (false, "Could not find a running window for \(label).")
@@ -580,30 +591,14 @@ final class ExecutorBridge {
         let resolvedName = app.localizedName ?? (appName ?? "window")
         app.unhide()
         app.activate(options: [])
+        usleep(80_000)
 
-        let axApp = AXUIElementCreateApplication(app.processIdentifier)
-        var winObj: AXUIElement?
-        var focRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focRef) == .success, let f = focRef {
-            winObj = (f as! AXUIElement)
-        } else {
-            var winsRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
-               let wins = winsRef as? [AXUIElement] {
-                winObj = wins.first
-            }
-        }
-        guard let win = winObj else {
-            return (false, "\(resolvedName) has no open window to arrange.")
-        }
-        AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-        AXUIElementPerformAction(win, kAXRaiseAction as CFString)
-
-        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
-        let screenH = NSScreen.main?.frame.height ?? 900
-        let topY = screenH - (visible.origin.y + visible.height)
-        let halfW = visible.width / 2.0
-        let halfH = visible.height / 2.0
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let primaryH = NSScreen.screens.first?.frame.height ?? (screen?.frame.height ?? 900)
+        let topY = primaryH - (visible.origin.y + visible.height)
+        let halfW = floor(visible.width / 2.0)
+        let halfH = floor(visible.height / 2.0)
 
         let rect: CGRect
         let nicePos: String
@@ -612,46 +607,105 @@ final class ExecutorBridge {
             rect = CGRect(x: visible.origin.x, y: topY, width: halfW, height: halfH)
             nicePos = "top left"
         case "top_right":
-            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: halfW, height: halfH)
+            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: visible.width - halfW, height: halfH)
             nicePos = "top right"
         case "bottom_left":
-            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: halfW, height: halfH)
+            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: halfW, height: visible.height - halfH)
             nicePos = "bottom left"
         case "bottom_right":
-            rect = CGRect(x: visible.origin.x + halfW, y: topY + halfH, width: halfW, height: halfH)
+            rect = CGRect(x: visible.origin.x + halfW, y: topY + halfH, width: visible.width - halfW, height: visible.height - halfH)
             nicePos = "bottom right"
         case "left":
             rect = CGRect(x: visible.origin.x, y: topY, width: halfW, height: visible.height)
             nicePos = "left half"
         case "right":
-            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: halfW, height: visible.height)
+            rect = CGRect(x: visible.origin.x + halfW, y: topY, width: visible.width - halfW, height: visible.height)
             nicePos = "right half"
         case "top":
             rect = CGRect(x: visible.origin.x, y: topY, width: visible.width, height: halfH)
             nicePos = "top half"
         case "bottom":
-            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: visible.width, height: halfH)
+            rect = CGRect(x: visible.origin.x, y: topY + halfH, width: visible.width, height: visible.height - halfH)
             nicePos = "bottom half"
         case "center":
-            let cw = visible.width * 0.72
-            let ch = visible.height * 0.78
-            rect = CGRect(x: visible.origin.x + (visible.width - cw) / 2, y: topY + (visible.height - ch) / 2, width: cw, height: ch)
+            let cw = floor(visible.width * 0.72)
+            let ch = floor(visible.height * 0.78)
+            rect = CGRect(x: visible.origin.x + floor((visible.width - cw) / 2), y: topY + floor((visible.height - ch) / 2), width: cw, height: ch)
             nicePos = "center"
         default:
             rect = CGRect(x: visible.origin.x, y: topY, width: visible.width, height: visible.height)
             nicePos = "full screen"
         }
 
-        var pos = CGPoint(x: rect.origin.x, y: rect.origin.y)
-        var sz = CGSize(width: rect.width, height: rect.height)
-        if let pVal = AXValueCreate(.cgPoint, &pos) {
-            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pVal)
+        var axMoved = false
+        if isAccessibilityTrusted(prompt: false) {
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            // Chrome & Electron apps ignore AXPosition/AXSize while AXEnhancedUserInterface is true.
+            var enhancedRef: CFTypeRef?
+            let wasEnhanced = (AXUIElementCopyAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, &enhancedRef) == .success)
+                && ((enhancedRef as? Bool) == true)
+            if wasEnhanced {
+                AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+            }
+            defer {
+                if wasEnhanced {
+                    AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                }
+            }
+
+            var winObj: AXUIElement?
+            var focRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focRef) == .success, let f = focRef {
+                winObj = (f as! AXUIElement)
+            } else {
+                var winsRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+                   let wins = winsRef as? [AXUIElement] {
+                    winObj = wins.first
+                }
+            }
+            if let win = winObj {
+                AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AXUIElementSetAttributeValue(win, "AXFullScreen" as CFString, kCFBooleanFalse)
+                AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+
+                var pos = CGPoint(x: rect.origin.x, y: rect.origin.y)
+                var sz = CGSize(width: rect.width, height: rect.height)
+                let r1 = AXValueCreate(.cgPoint, &pos).map { AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, $0) } ?? .failure
+                let r2 = AXValueCreate(.cgSize, &sz).map { AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, $0) } ?? .failure
+                _ = AXValueCreate(.cgPoint, &pos).map { AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, $0) }
+                axMoved = (r1 == .success || r2 == .success)
+            }
         }
-        if let sVal = AXValueCreate(.cgSize, &sz) {
-            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sVal)
-        }
-        if let pVal = AXValueCreate(.cgPoint, &pos) {
-            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pVal)
+
+        if !axMoved {
+            // AppleScript fallback for apps that reject AXPosition/AXSize (or when AX window handle is missing)
+            let safe = resolvedName.replacingOccurrences(of: "\"", with: "")
+            let x1 = Int(rect.origin.x)
+            let y1 = Int(rect.origin.y)
+            let x2 = Int(rect.origin.x + rect.width)
+            let y2 = Int(rect.origin.y + rect.height)
+            let w = Int(rect.width)
+            let h = Int(rect.height)
+            let script = """
+            try
+                tell application "\(safe)"
+                    activate
+                    set bounds of front window to {\(x1), \(y1), \(x2), \(y2)}
+                end tell
+            on error
+                tell application "System Events"
+                    tell process "\(safe)"
+                        set position of window 1 to {\(x1), \(y1)}
+                        set size of window 1 to {\(w), \(h)}
+                    end tell
+                end tell
+            end try
+            """
+            let (st, _) = runProcess("/usr/bin/osascript", args: ["-e", script])
+            if st != 0 && !isAccessibilityTrusted(prompt: false) {
+                return (false, "Accessibility permission is required to move and resize windows.")
+            }
         }
         return (true, "Arranged \(resolvedName) to \(nicePos).")
     }
@@ -680,21 +734,298 @@ final class ExecutorBridge {
         return (true, "Restored \(resolvedName) from minimized.")
     }
 
-    /// Minimize, maximize, restore, or close the target macOS window.
-    static func controlWindow(_ op: String, appName: String? = nil) {
-        if let app = targetApplication(named: appName) {
-            app.activate(options: [])
+    /// Minimize, maximize, restore, or close the target macOS window reliably via AX first, then AppleScript/hotkey.
+    @discardableResult
+    static func controlWindow(_ op: String, appName: String? = nil) -> (Bool, String) {
+        guard let app = targetApplication(named: appName) else {
+            let label = (appName?.isEmpty == false) ? appName! : "active window"
+            return (false, "Could not find a running window for \(label).")
         }
-        switch op.lowercased() {
+        let resolvedName = app.localizedName ?? (appName ?? "window")
+        let lowerOp = op.lowercased()
+
+        if lowerOp == "restore" {
+            return restoreMinimizedWindow(appName: resolvedName)
+        }
+        if lowerOp == "maximize" {
+            return arrangeWindow(appName: resolvedName, position: "maximize")
+        }
+
+        if isAccessibilityTrusted(prompt: false) {
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            var winObj: AXUIElement?
+            var focRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focRef) == .success, let f = focRef {
+                winObj = (f as! AXUIElement)
+            } else {
+                var winsRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+                   let wins = winsRef as? [AXUIElement] {
+                    winObj = wins.first
+                }
+            }
+            if let win = winObj {
+                if lowerOp == "minimize" {
+                    if AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
+                        return (true, "Minimized \(resolvedName).")
+                    }
+                    var minBtnRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(win, kAXMinimizeButtonAttribute as CFString, &minBtnRef) == .success,
+                       let btn = minBtnRef,
+                       AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString) == .success {
+                        return (true, "Minimized \(resolvedName).")
+                    }
+                } else if lowerOp == "close" {
+                    var closeBtnRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(win, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
+                       let btn = closeBtnRef,
+                       AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString) == .success {
+                        return (true, "Closed \(resolvedName) window.")
+                    }
+                }
+            }
+        }
+
+        // Fallback: activate target app cleanly, wait for focus, then invoke AppleScript or hotkey
+        app.activate(options: [])
+        usleep(120_000)
+        let safe = resolvedName.replacingOccurrences(of: "\"", with: "")
+        switch lowerOp {
         case "minimize":
-            hotkey(["cmd", "m"])
-        case "maximize", "restore":
-            hotkey(["cmd", "ctrl", "f"])
+            let (st, _) = runProcess("/usr/bin/osascript", args: ["-e", "tell application \"\(safe)\" to set miniaturized of front window to true"])
+            if st != 0 { hotkey(["cmd", "m"]) }
+            return (true, "Minimized \(resolvedName).")
         case "close":
             hotkey(["cmd", "w"])
+            return (true, "Closed \(resolvedName) window.")
         default:
-            break
+            return (false, "Unsupported window operation: \(op)")
         }
+    }
+
+    // MARK: - In-App Search & Smart Form/Email Field Filling
+
+    /// Search directly inside the currently active app/window (e.g. YouTube in Chrome/Safari, Mail, Finder, Notes, VS Code).
+    static func searchInActiveApp(query: String, screenFrame: NSRect, cgImage: CGImage?) -> (Bool, String, CGPoint?) {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty else { return (false, "No search query provided.", nil) }
+        guard let app = activateTargetAppIfNeeded() else {
+            return (false, "No active application found to search in.", nil)
+        }
+        let appName = app.localizedName ?? "active app"
+        enableWebAccessibility(for: app.processIdentifier)
+
+        // Tier 1: Find an AXSearchField or search-labeled AXTextField/AXComboBox inside the active app
+        if let hit = findInputElement(matchingAliases: ["search", "search box", "search field", "find"], preferSearchRole: true) {
+            click(at: hit.point, speed: .fast)
+            usleep(100_000)
+            hotkey(["cmd", "a"])
+            usleep(40_000)
+            pressKey("backspace")
+            usleep(40_000)
+            typeText(cleanQuery)
+            usleep(60_000)
+            pressKey("return")
+            return (true, "Searched for \(cleanQuery) in \(appName).", hit.point)
+        }
+
+        // Tier 2: Vision OCR for visible "Search" box
+        if let cg = cgImage,
+           let ocrHit = locateTextOnScreen(label: "Search", in: cg, screenFrame: screenFrame) {
+            click(at: ocrHit.point, speed: .fast)
+            usleep(100_000)
+            hotkey(["cmd", "a"])
+            usleep(40_000)
+            typeText(cleanQuery)
+            usleep(60_000)
+            pressKey("return")
+            return (true, "Searched for \(cleanQuery) in \(appName).", ocrHit.point)
+        }
+
+        // Tier 3: Smart keyboard shortcut fallback (YouTube/GitHub/Reddit use `/`, Slack/Discord/Notion use Cmd+K, others Cmd+F)
+        let lowApp = appName.lowercased()
+        let winSig = captureUIStateSignature().lowercased()
+        if (lowApp.contains("chrome") || lowApp.contains("safari") || lowApp.contains("arc") || lowApp.contains("brave") || lowApp.contains("firefox"))
+            && (winSig.contains("youtube") || winSig.contains("github") || winSig.contains("reddit") || winSig.contains("gmail")) {
+            pressKey("/")
+        } else if lowApp.contains("slack") || lowApp.contains("discord") || lowApp.contains("notion") {
+            hotkey(["cmd", "k"])
+        } else {
+            hotkey(["cmd", "f"])
+        }
+        usleep(140_000)
+        hotkey(["cmd", "a"])
+        usleep(40_000)
+        typeText(cleanQuery)
+        usleep(60_000)
+        pressKey("return")
+        return (true, "Searched for \(cleanQuery) in \(appName).", nil)
+    }
+
+    /// Locate a text field / email composer field (To, Subject, Message Body, etc.) and fill it cleanly.
+    static func fillField(label rawLabel: String, value: String, screenFrame: NSRect, cgImage: CGImage?) -> (Bool, String, CGPoint?) {
+        let cleanLabel = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanLabel.isEmpty else { return (false, "No field name specified.", nil) }
+        guard let app = activateTargetAppIfNeeded() else {
+            return (false, "No active application found to fill \(cleanLabel).", nil)
+        }
+        let appName = app.localizedName ?? "active app"
+        enableWebAccessibility(for: app.processIdentifier)
+
+        let low = cleanLabel.lowercased()
+        var aliases: [String] = [low]
+        var isRecipientField = false
+        var isBodyField = false
+        if low == "to" || low == "recipient" || low == "recipients" || low == "email" {
+            aliases = ["to recipients", "recipients", "to", "email"]
+            isRecipientField = true
+        } else if low == "subject" || low == "title" {
+            aliases = ["subject", "subjectbox", "title"]
+        } else if low == "body" || low == "message" || low == "message body" || low == "content" || low == "text" {
+            aliases = ["message body", "body", "compose email", "message"]
+            isBodyField = true
+        }
+
+        // Tier 1: AX input element lookup
+        if let hit = findInputElement(matchingAliases: aliases, preferSearchRole: false, allowLargestTextArea: isBodyField) {
+            click(at: hit.point, speed: .fast)
+            usleep(120_000)
+            if !isRecipientField {
+                hotkey(["cmd", "a"])
+                usleep(40_000)
+            }
+            typeText(value)
+            if isRecipientField {
+                usleep(80_000)
+                pressKey("return")
+            }
+            return (true, "Filled \(cleanLabel) in \(appName).", hit.point)
+        }
+
+        // Tier 2: Vision OCR label lookup (click on or slightly right of label)
+        if let cg = cgImage {
+            for alias in aliases {
+                if let ocrHit = locateTextOnScreen(label: alias, in: cg, screenFrame: screenFrame) {
+                    let clickPt = CGPoint(x: min(screenFrame.width - 20, ocrHit.point.x + 56), y: ocrHit.point.y)
+                    click(at: clickPt, speed: .fast)
+                    usleep(120_000)
+                    if !isRecipientField {
+                        hotkey(["cmd", "a"])
+                        usleep(40_000)
+                    }
+                    typeText(value)
+                    if isRecipientField {
+                        usleep(80_000)
+                        pressKey("return")
+                    }
+                    return (true, "Filled \(cleanLabel) in \(appName).", clickPt)
+                }
+            }
+        }
+
+        return (false, "Could not find the \(cleanLabel) field in \(appName). Click into it and say type \(value).", nil)
+    }
+
+    /// Find an editable AX input element (AXSearchField, AXTextField, AXTextArea, AXComboBox) by label/placeholder.
+    static func findInputElement(
+        matchingAliases aliases: [String],
+        preferSearchRole: Bool = false,
+        allowLargestTextArea: Bool = false
+    ) -> (point: CGPoint, element: AXUIElement, title: String)? {
+        guard isAccessibilityTrusted(prompt: false),
+              let frontApp = targetApplication() else {
+            return nil
+        }
+        enableWebAccessibility(for: frontApp.processIdentifier)
+        let axApp = AXUIElementCreateApplication(frontApp.processIdentifier)
+
+        let inputRoles: Set<String> = ["AXSearchField", "AXTextField", "AXTextArea", "AXComboBox"]
+        var bestMatch: (score: Int, point: CGPoint, element: AXUIElement, title: String)?
+        var largestArea: (area: CGFloat, point: CGPoint, element: AXUIElement, title: String)?
+        var visited = 0
+
+        func walk(_ el: AXUIElement, depth: Int) {
+            guard depth <= 14, visited < 750 else { return }
+            visited += 1
+
+            var roleRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+            let role = (roleRef as? String) ?? ""
+
+            if inputRoles.contains(role) && role != "AXSecureTextField" {
+                var titleRef: CFTypeRef?
+                var descRef: CFTypeRef?
+                var helpRef: CFTypeRef?
+                var placeholderRef: CFTypeRef?
+                var posRef: CFTypeRef?
+                var sizeRef: CFTypeRef?
+                AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef)
+                AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &descRef)
+                AXUIElementCopyAttributeValue(el, kAXHelpAttribute as CFString, &helpRef)
+                AXUIElementCopyAttributeValue(el, "AXPlaceholderValue" as CFString, &placeholderRef)
+
+                var pt = CGPoint.zero
+                var sz = CGSize.zero
+                if AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success, let pVal = posRef {
+                    AXValueGetValue(pVal as! AXValue, .cgPoint, &pt)
+                }
+                if AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success, let sVal = sizeRef {
+                    AXValueGetValue(sVal as! AXValue, .cgSize, &sz)
+                }
+
+                if sz.width >= 20 && sz.height >= 12 && pt.x >= -10 && pt.y >= -10 {
+                    let center = CGPoint(x: pt.x + min(sz.width / 2, 120), y: pt.y + min(sz.height / 2, 24))
+                    let labels = [
+                        (titleRef as? String) ?? "",
+                        (descRef as? String) ?? "",
+                        (placeholderRef as? String) ?? "",
+                        (helpRef as? String) ?? ""
+                    ].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+
+                    if allowLargestTextArea && role == "AXTextArea" {
+                        let area = sz.width * sz.height
+                        if largestArea == nil || area > largestArea!.area {
+                            largestArea = (area, center, el, labels.first ?? "Message Body")
+                        }
+                    }
+
+                    var score = 0
+                    if preferSearchRole && role == "AXSearchField" { score += 50 }
+                    var matchedLabel = labels.first ?? role
+                    for lbl in labels {
+                        for alias in aliases {
+                            if lbl == alias {
+                                score = max(score, 100)
+                                matchedLabel = lbl
+                            } else if lbl.hasPrefix(alias) || lbl.contains(alias) {
+                                score = max(score, 75)
+                                matchedLabel = lbl
+                            }
+                        }
+                    }
+                    if score > 0 && (bestMatch == nil || score > bestMatch!.score) {
+                        bestMatch = (score, center, el, matchedLabel)
+                    }
+                }
+            }
+
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for child in children {
+                    walk(child, depth: depth + 1)
+                }
+            }
+        }
+
+        walk(axApp, depth: 0)
+        if let m = bestMatch {
+            return (m.point, m.element, m.title)
+        }
+        if let big = largestArea {
+            return (big.point, big.element, big.title)
+        }
+        return nil
     }
 
     // MARK: - Foreground Smooth Cursor & Keyboard (CGEvent)
@@ -779,7 +1110,18 @@ final class ExecutorBridge {
     }
 
     static func typeText(_ text: String) {
+        activateTargetAppIfNeeded()
         for scalar in text.unicodeScalars {
+            if scalar == "\n" || scalar == "\r" {
+                pressKey("return")
+                usleep(4_000)
+                continue
+            }
+            if scalar == "\t" {
+                pressKey("tab")
+                usleep(4_000)
+                continue
+            }
             var codeUnit = UniChar(scalar.value & 0xFFFF)
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
                let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
@@ -787,6 +1129,7 @@ final class ExecutorBridge {
                 up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &codeUnit)
                 down.post(tap: .cghidEventTap)
                 up.post(tap: .cghidEventTap)
+                usleep(2_000)
             }
         }
     }
@@ -803,6 +1146,7 @@ final class ExecutorBridge {
     }
 
     static func hotkey(_ keys: [String]) {
+        activateTargetAppIfNeeded()
         var flags: CGEventFlags = []
         var primary = ""
         for k in keys {
@@ -1274,8 +1618,10 @@ final class ExecutorBridge {
         case "r": return 15
         case "t": return 17
         case "l": return 37
+        case "k": return 40
         case "m": return 46
         case "n": return 45
+        case "/": return 44
         case "[": return 33
         case "]": return 30
         case "=": return 24
