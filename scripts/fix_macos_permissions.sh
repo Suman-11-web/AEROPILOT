@@ -55,6 +55,8 @@ fi
 
 echo "==> [2/4] Signing AeroPilot.app with '${CERT_NAME}' and installing to /Applications..."
 pkill -x AeroPilot 2>/dev/null || true
+pkill -f "aeropilot.cli serve" 2>/dev/null || true
+sleep 0.3
 codesign --force --deep --sign "${CERT_NAME}" "${APP_SRC}"
 codesign --verify --deep --strict "${APP_SRC}"
 rm -rf "${APP_DST}"

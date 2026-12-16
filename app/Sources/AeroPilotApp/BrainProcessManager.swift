@@ -20,6 +20,16 @@ final class BrainProcessManager {
         guard !isRunning else { return }
         guard let brainRoot = resolveBrainRoot() else { return }
 
+        // Ensure no stale orphaned Brain from an older build is still holding port 8765
+        let cleanup = Process()
+        cleanup.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        cleanup.arguments = ["-f", "aeropilot.cli serve"]
+        cleanup.standardOutput = FileHandle.nullDevice
+        cleanup.standardError = FileHandle.nullDevice
+        try? cleanup.run()
+        cleanup.waitUntilExit()
+        usleep(180_000)
+
         let pythonPath = resolvePythonExecutable(brainRoot: brainRoot)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: pythonPath)

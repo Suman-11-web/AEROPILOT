@@ -514,6 +514,22 @@ class TestFreefallParity(unittest.TestCase):
         assert m_yt_open_search is not None
         self.assertTrue(any("youtube.com/results?search_query=python" in c for c in m_yt_open_search.commands))
 
+        # 5. Exact user voice phrases: "In YouTube search Python", "minimise window", friendly smalltalk
+        m_in_yt = match_instant_command("In YouTube search Python")
+        self.assertIsNotNone(m_in_yt)
+        assert m_in_yt is not None
+        self.assertEqual(m_in_yt.commands, ['search_in_app "Python"'])
+
+        m_min_uk = match_instant_command("minimise window")
+        self.assertIsNotNone(m_min_uk)
+        assert m_min_uk is not None
+        self.assertEqual(m_min_uk.commands, ["window minimize"])
+
+        m_how = match_instant_command("how are you")
+        self.assertIsNotNone(m_how)
+        assert m_how is not None
+        self.assertTrue(any(c.startswith("say ") for c in m_how.commands))
+
         # SafetyGate allows safe search/fill and blocks destructive shell payloads
         gate = SafetyGate(confirmations_enabled=True)
         safe_s = parse_command_line('search_in_app "python"')

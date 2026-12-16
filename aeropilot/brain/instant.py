@@ -153,10 +153,22 @@ def resolve_app_name(raw: str) -> str:
 
 
 _PATTERNS: list[tuple[re.Pattern[str], str, list[str], str]] = [
-    (re.compile(r"^(hello|hi|hey|hey\s+aeropilot|hi\s+aeropilot|hello\s+aeropilot|good\s+(morning|afternoon|evening))$", re.I),
+    (re.compile(r"^(hello|hi|hey|hey\s+aero(?:pilot)?|hi\s+aero(?:pilot)?|hello\s+aero(?:pilot)?|good\s+(morning|afternoon|evening))$", re.I),
      "greeting",
-     ['say "Hello! I am AeroPilot, listening and ready. Tell me what app to open, what to search, or what to draw."'],
-     "Hello! I am AeroPilot, listening and ready."),
+     ['say "Hey! AeroPilot here and ready to help. What would you like to do on your Mac?"'],
+     "Hey! AeroPilot here and ready to help."),
+    (re.compile(r"^(?:how\s+are\s+you(?:\s+doing)?|what'?s\s+up|how'?s\s+it\s+going)$", re.I),
+     "smalltalk_how",
+     ['say "Doing great and ready to roll! Tell me what app to open, what to search, or how to arrange your windows."'],
+     "Doing great and ready to roll!"),
+    (re.compile(r"^(?:who\s+are\s+you|what\s+is\s+your\s+name|what\s+can\s+you\s+do)$", re.I),
+     "smalltalk_who",
+     ['say "I am AeroPilot, your hands-free macOS companion. I can launch apps via Dock or Spotlight, tile and minimize windows, search inside YouTube or any app, compose emails, and answer questions about your screen."'],
+     "I am AeroPilot, your hands-free macOS companion."),
+    (re.compile(r"^(?:thanks|thank\s+you|awesome|nice|great\s+job|good\s+job|cool)$", re.I),
+     "smalltalk_thanks",
+     ['say "Anytime! Just let me know what is next."'],
+     "Anytime! Just let me know what is next."),
     (re.compile(r"^(quit|exit|close|shut\s*down|kill)\s+(yourself|self|aeropilot|aero\s*pilot)$", re.I),
      "quit_self", ["quit_self"], "Closing AeroPilot now."),
     (re.compile(r"^(?:disable|hide|turn\s+off|remove|stop)\s+(?:your\s+|the\s+|my\s+|aeropilot\s+)?cursor$", re.I),
@@ -234,27 +246,27 @@ _PATTERNS: list[tuple[re.Pattern[str], str, list[str], str]] = [
     (re.compile(r"^new\s+tab$", re.I), "new_tab", ["hotkey cmd+t"], "Opened new tab"),
     (re.compile(r"^close\s+tab$", re.I), "close_tab", ["hotkey cmd+w"], "Closed current tab"),
     (re.compile(r"^new\s+window$", re.I), "new_window", ["hotkey cmd+n"], "Opened new window"),
-    (re.compile(r"^minimize(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "minimize", ["window minimize"], "Minimized window"),
-    (re.compile(r"^(?:maximize|full\s*screen)(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "maximize", ["window maximize"], "Maximized window"),
-    (re.compile(r"^restore(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "restore", ["window restore"], "Restored window"),
-    (re.compile(r"^(go\s+)?back$", re.I), "nav_back", ["hotkey cmd+["], "Navigated back"),
-    (re.compile(r"^(go\s+)?forward$", re.I), "nav_forward", ["hotkey cmd+]"], "Navigated forward"),
-    (re.compile(r"^(reload|refresh)(\s+page)?$", re.I), "reload", ["hotkey cmd+r"], "Reloaded page"),
-    (re.compile(r"^copy\s+all(?:\s+text)?$", re.I), "copy_all", ["hotkey cmd+a", "wait 120", "hotkey cmd+c"], "Copied all text"),
-    (re.compile(r"^copy(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "copy", ["hotkey cmd+c"], "Copied selection"),
-    (re.compile(r"^cut(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "cut", ["hotkey cmd+x"], "Cut selection"),
-    (re.compile(r"^paste(?:\s+(?:that|this|it|here|text|the\s+text|clipboard|from\s+clipboard))?$", re.I), "paste", ["hotkey cmd+v"], "Pasted clipboard"),
-    (re.compile(r"^undo(\s+that)?$", re.I), "undo", ["hotkey cmd+z"], "Undid last action"),
-    (re.compile(r"^redo(\s+that)?$", re.I), "redo", ["hotkey cmd+shift+z"], "Redid last action"),
-    (re.compile(r"^select\s+all(?:\s+text)?$", re.I), "select_all", ["hotkey cmd+a"], "Selected all"),
-    (re.compile(r"^zoom\s+in$", re.I), "zoom_in", ["hotkey cmd+="], "Zoomed in"),
-    (re.compile(r"^zoom\s+out$", re.I), "zoom_out", ["hotkey cmd+-"], "Zoomed out"),
-    (re.compile(r"^(find|search\s+page)$", re.I), "find", ["hotkey cmd+f"], "Opened Find"),
-    (re.compile(r"^(?:compose|write|start|new)\s+(?:a\s+|an\s+|new\s+)?(?:email|mail)$", re.I), "compose_email", ['click_element "Compose"'], "Opening email composer."),
-    (re.compile(r"^send\s+(?:this\s+|the\s+)?(?:email|mail)$", re.I), "send_email", ['click_element "Send"'], "Clicking Send."),
+    (re.compile(r"^minimi[sz]e(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "minimize", ["window minimize"], "Got it, minimized the window for you."),
+    (re.compile(r"^(?:maximi[sz]e|full\s*screen)(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "maximize", ["window maximize"], "Expanded the window to full screen."),
+    (re.compile(r"^restore(?:\s+(?:this|the|current|active))?(?:\s+(?:window|app))?$", re.I), "restore", ["window restore"], "Restored the window for you."),
+    (re.compile(r"^(go\s+)?back$", re.I), "nav_back", ["hotkey cmd+["], "Went back."),
+    (re.compile(r"^(go\s+)?forward$", re.I), "nav_forward", ["hotkey cmd+]"], "Went forward."),
+    (re.compile(r"^(reload|refresh)(\s+page)?$", re.I), "reload", ["hotkey cmd+r"], "Refreshed the page."),
+    (re.compile(r"^copy\s+all(?:\s+text)?$", re.I), "copy_all", ["hotkey cmd+a", "wait 120", "hotkey cmd+c"], "Copied everything to your clipboard."),
+    (re.compile(r"^copy(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "copy", ["hotkey cmd+c"], "Copied that to your clipboard."),
+    (re.compile(r"^cut(?:\s+(?:that|this|it|text|the\s+text|this\s+text|selected(?:\s+text)?|selection))?$", re.I), "cut", ["hotkey cmd+x"], "Cut that to your clipboard."),
+    (re.compile(r"^paste(?:\s+(?:that|this|it|here|text|the\s+text|clipboard|from\s+clipboard))?$", re.I), "paste", ["hotkey cmd+v"], "Pasted from your clipboard."),
+    (re.compile(r"^undo(\s+that)?$", re.I), "undo", ["hotkey cmd+z"], "Undid that for you."),
+    (re.compile(r"^redo(\s+that)?$", re.I), "redo", ["hotkey cmd+shift+z"], "Redid that for you."),
+    (re.compile(r"^select\s+all(?:\s+text)?$", re.I), "select_all", ["hotkey cmd+a"], "Selected everything."),
+    (re.compile(r"^zoom\s+in$", re.I), "zoom_in", ["hotkey cmd+="], "Zoomed in."),
+    (re.compile(r"^zoom\s+out$", re.I), "zoom_out", ["hotkey cmd+-"], "Zoomed out."),
+    (re.compile(r"^(find|search\s+page)$", re.I), "find", ["hotkey cmd+f"], "Opened Find."),
+    (re.compile(r"^(?:compose|write|start|new)\s+(?:a\s+|an\s+|new\s+)?(?:email|mail)$", re.I), "compose_email", ['click_element "Compose"'], "Opening a fresh email composer for you."),
+    (re.compile(r"^send\s+(?:this\s+|the\s+)?(?:email|mail)$", re.I), "send_email", ['click_element "Send"'], "Clicking Send now."),
     (re.compile(r"^clear\s+(drawings?|overlay|screen|annotations?)$", re.I), "clear_draw", ["annotate clear", 'say "Cleared all drawings."'], "Cleared all drawings."),
-    (re.compile(r"^press\s+(enter|return)$", re.I), "return", ["hotkey return"], "Pressed Return"),
-    (re.compile(r"^press\s+escape$", re.I), "escape", ["hotkey escape"], "Pressed Escape"),
+    (re.compile(r"^press\s+(enter|return)$", re.I), "return", ["hotkey return"], "Pressed Return."),
+    (re.compile(r"^press\s+escape$", re.I), "escape", ["hotkey escape"], "Pressed Escape."),
 ]
 
 _OPEN_AND_SEARCH_RE = re.compile(
@@ -266,7 +278,7 @@ _SEARCH_BROWSER_RE = re.compile(
     re.I,
 )
 _SEARCH_IN_APP_RE = re.compile(
-    r"^search(?:\s+for)?\s+(.+?)(?:\s+(?:on|in)\s+(?:youtube|this\s+app|this\s+window|here|the\s+app))?$",
+    r"^(?:(?:in|on)\s+(?:youtube|this\s+app|this\s+window|here|the\s+app)\s+search(?:\s+for)?\s+(.+)|search(?:\s+for)?\s+(.+?)(?:\s+(?:on|in)\s+(?:youtube|this\s+app|this\s+window|here|the\s+app))?)$",
     re.I,
 )
 _COMPOSE_EMAIL_DETAILS_RE = re.compile(
@@ -324,15 +336,15 @@ _WINDOW_ARRANGE_RE = re.compile(
     re.I,
 )
 _WINDOW_ALIGN_SHORT_RE = re.compile(
-    rf"^(?:(?:arrange|move|snap|align|tile|position)\s+(?:(?:this|the|current|active)\s+)?(?:(?:window|app)\s+)?(?:(?:in|to|at|on)\s+)?(?:the\s+)?|window\s+)?{_POS_GROUP}(?:\s+window)?$",
+    rf"^(?:(?:arrange|move|snap|align|put|keep|place|tile|position)\s+(?:(?:this|the|current|active)\s+)?(?:(?:window|app)\s+)?(?:(?:in|to|at|on)\s+)?(?:the\s+)?|window\s+)?{_POS_GROUP}(?:\s+window)?$",
     re.I,
 )
 _WINDOW_RESTORE_RE = re.compile(
-    r"^(?:open\s+minimized|restore\s+minimized|unminimize|restore)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
+    r"^(?:open\s+minimi[sz]ed|restore\s+minimi[sz]ed|unminimi[sz]e|restore)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
     re.I,
 )
 _MINIMIZE_APP_RE = re.compile(
-    r"^minimize\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
+    r"^minimi[sz]e\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)(?:\s+(?:app|window))?$",
     re.I,
 )
 _CHAIN_SPLIT_RE = re.compile(r"\s*(?:,\s*then\s+|\s+and\s+then\s+|\s+then\s+)\s*", re.I)
@@ -567,15 +579,15 @@ def match_instant_command(
             summary=f"Searching for {query} in {browser}.",
         )
 
-    # In-app search: "search python" searches inside the active window (YouTube, Chrome, Finder, Mail, Notes, etc.)
+    # In-app search: "search python" or "in youtube search python" searches inside the active window
     m_in_app = _SEARCH_IN_APP_RE.match(cleaned)
     if m_in_app:
-        query = m_in_app.group(1).strip().replace('"', "'")
+        query = (m_in_app.group(1) or m_in_app.group(2) or "").strip().replace('"', "'")
         if query:
             return InstantIntent(
                 kind="search_in_app",
                 commands=[f'search_in_app "{query}"'],
-                summary=f"Searching for {query} in the active app.",
+                summary=f"Got it — searching for {query} right here.",
             )
 
     # Explicit site in browser: "open Instagram in Safari"

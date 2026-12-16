@@ -1276,7 +1276,7 @@ final class AeroAppState: ObservableObject {
                     }
                 }
             }
-            return nil
+            return "Sure thing — opened \(clean) from your Dock."
         }
 
         // 2. Not on Dock — check if the app is installed anywhere on this Mac (Applications, Chrome Apps, Spotlight mdfind)
@@ -1289,14 +1289,14 @@ final class AeroAppState: ObservableObject {
                     }
                 }
             }
-            return "Opened \(clean) via Spotlight."
+            return "Found \(clean) via Spotlight — opening it for you now."
         }
 
         // 3. App is NOT installed on this Mac — open directly in Google Chrome!
         let url = webURLForMissingApp(clean)
         log("INFO", "\(clean) is not installed on this Mac — opening in Google Chrome (\(url))")
         ExecutorBridge.openURL(url, inBrowserNamed: "Google Chrome") { _, _ in }
-        return "\(clean) isn't installed as an app on your Mac, so I opened it in Chrome."
+        return "I checked your Mac and \(clean) isn't installed as an app, so I opened it in Chrome for you."
     }
 
     // MARK: - 3-Tier Skydive Element Locator (Tier 1: Non-AeroPilot AX -> Tier 2: Apple Vision OCR -> Tier 3: /api/vision/locate)
