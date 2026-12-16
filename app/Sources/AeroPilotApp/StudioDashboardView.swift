@@ -1464,12 +1464,13 @@ struct StudioDashboardView: View {
                     .font(.system(size: 12.5))
 
                 HStack {
-                    Text("Safe Startup Mode")
+                    Text("Startup Mode")
                         .font(.system(size: 12.5))
                         .foregroundStyle(AeroPalette.ink)
                     Spacer()
-                    Picker("Safe Startup Mode", selection: $state.defaultSafeMode) {
-                        Text("Guide (Recommended)").tag(AeroMode.guide)
+                    Picker("Startup Mode", selection: $state.defaultSafeMode) {
+                        Text("Live Drive (Default)").tag(AeroMode.drive)
+                        Text("Guide (Highlight Only)").tag(AeroMode.guide)
                         Text("Dry Run (Simulation)").tag(AeroMode.dryRun)
                     }
                     .labelsHidden()

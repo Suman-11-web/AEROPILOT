@@ -145,9 +145,9 @@ final class AeroAppState: ObservableObject {
     @Published var isConnected: Bool = false
     @Published var latencyMs: Int? = nil
 
-    // Operational modes & switches (Safe default: Guide mode, never Live Drive on startup)
-    @Published var mode: AeroMode = .guide
-    @Published var defaultSafeMode: AeroMode = .guide
+    // Operational modes & switches (Live Drive active by default with SafetyGate + Esc×2)
+    @Published var mode: AeroMode = .drive
+    @Published var defaultSafeMode: AeroMode = .drive
     @Published var liveModeOn: Bool = false
     @Published var isStreamingScreen: Bool = false
     @Published var isListeningVoice: Bool = false
@@ -253,12 +253,11 @@ final class AeroAppState: ObservableObject {
         let savedModel = KeychainStore.load(for: "gemini_model")
         selectedModel = savedModel.isEmpty ? "gemini-2.5-flash" : savedModel
 
-        if let savedSafeMode = defaults.string(forKey: "aeropilot_default_safe_mode"),
-           let parsed = AeroMode(rawValue: savedSafeMode),
-           parsed == .dryRun || parsed == .guide {
+        if let savedSafeMode = defaults.string(forKey: "aeropilot_startup_mode"),
+           let parsed = AeroMode(rawValue: savedSafeMode) {
             defaultSafeMode = parsed
         } else {
-            defaultSafeMode = .guide
+            defaultSafeMode = .drive
         }
         mode = defaultSafeMode
 
@@ -292,7 +291,7 @@ final class AeroAppState: ObservableObject {
 
     func saveAppPreferences() {
         let defaults = UserDefaults.standard
-        defaults.set(defaultSafeMode.rawValue, forKey: "aeropilot_default_safe_mode")
+        defaults.set(defaultSafeMode.rawValue, forKey: "aeropilot_startup_mode")
         defaults.set(speakReplies, forKey: "aeropilot_speak_replies")
         defaults.set(confirmationsEnabled, forKey: "aeropilot_confirmations")
         defaults.set(drawingEnabled, forKey: "aeropilot_drawing")
@@ -988,9 +987,11 @@ final class AeroAppState: ObservableObject {
                             }
                         } else if st == "guide_overlay" {
                             var targetPt = screenPt
-                            let lbl = (args["label"] as? String) ?? (args["text"] as? String) ?? rawLine
+                            let lbl = (args["app"] as? String) ?? (args["label"] as? String) ?? (args["text"] as? String) ?? rawLine
                             if targetPt == nil && kind == "click_element", let hit = ExecutorBridge.findElement(named: lbl) {
                                 targetPt = hit.point
+                            } else if targetPt == nil && kind == "focus_app" {
+                                targetPt = ExecutorBridge.dockIconPosition(forAppNamed: lbl)
                             }
                             if let pt = targetPt {
                                 guideAnnotations.append(OverlayAnnotation(
@@ -1009,7 +1010,9 @@ final class AeroAppState: ObservableObject {
                                     accentColor: NSColor(calibratedRed: 0.063, green: 0.725, blue: 0.506, alpha: 1.0)
                                 ))
                                 agentCursor.glide(to: pt, label: "Guide Step \(idx + 1): \(lbl)", accent: AeroPalette.cyan, clickPulse: false)
-                                spokenLines.append("Step \(idx + 1): click \(lbl) highlighted on your screen.")
+                                spokenLines.append("Guide mode: click \(lbl) highlighted on your screen, or switch to Live Drive for automatic control.")
+                            } else {
+                                spokenLines.append("Guide mode is active — switch to Live Drive to execute \(lbl) automatically.")
                             }
                         } else if st == "background_ax" {
                             if let pt = screenPt {
