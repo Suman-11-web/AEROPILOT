@@ -57,7 +57,14 @@ class ActionCommand:
 
 
 VALID_SCROLL_DIRS = {"up", "down", "left", "right"}
-VALID_ANNOTATE_SHAPES = {"circle", "arrow", "box", "text", "clear"}
+VALID_ANNOTATE_SHAPES = {"circle", "arrow", "box", "text", "clear", "sketch", "highlight"}
+VALID_WINDOW_OPS = {"minimize", "maximize", "restore", "close"}
+VALID_SYSINFO_METRICS = {"battery", "time", "date", "running_apps", "wifi", "bluetooth", "volume", "brightness"}
+VALID_SYSCTRL_TARGETS = {"wifi", "bluetooth", "volume", "brightness"}
+VALID_WORKSPACE_PRESETS = {"coding", "focus", "split", "browser"}
+VALID_CLIPBOARD_OPS = {"fix_grammar", "summarize", "read"}
+VALID_FINDER_OPS = {"convert_png", "zip", "reveal"}
+VALID_ROUTINE_OPS = {"start", "stop", "run", "list"}
 
 
 def parse_command_line(line: str) -> ActionCommand | None:
@@ -86,6 +93,106 @@ def parse_command_line(line: str) -> ActionCommand | None:
             return None
         app_name = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
         return ActionCommand(kind="focus_app", args={"app": app_name}, raw_line=cleaned)
+
+    if verb == "quit_self":
+        return ActionCommand(kind="quit_self", args={}, raw_line=cleaned)
+
+    if verb == "quit_app":
+        if len(tokens) < 2:
+            return None
+        force = len(tokens) >= 3 and tokens[-1].lower() == "force"
+        name_tokens = tokens[1:-1] if force else tokens[1:]
+        app_name = name_tokens[0] if len(name_tokens) == 1 else " ".join(name_tokens)
+        return ActionCommand(kind="quit_app", args={"app": app_name, "force": force}, raw_line=cleaned)
+
+    if verb == "sysinfo":
+        if len(tokens) < 2:
+            return None
+        metric = tokens[1].lower()
+        if metric not in VALID_SYSINFO_METRICS:
+            return None
+        return ActionCommand(kind="sysinfo", args={"metric": metric}, raw_line=cleaned)
+
+    if verb == "sysctrl":
+        if len(tokens) < 3:
+            return None
+        target = tokens[1].lower()
+        value = tokens[2].lower()
+        if target not in VALID_SYSCTRL_TARGETS:
+            return None
+        return ActionCommand(kind="sysctrl", args={"target": target, "value": value}, raw_line=cleaned)
+
+    if verb == "run_terminal":
+        if len(tokens) < 2:
+            return None
+        shell_cmd = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="run_terminal", args={"command": shell_cmd}, raw_line=cleaned)
+
+    if verb == "click_element":
+        if len(tokens) < 2:
+            return None
+        label = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="click_element", args={"label": label}, raw_line=cleaned)
+
+    if verb == "workspace":
+        if len(tokens) < 2:
+            return None
+        preset = tokens[1].lower()
+        if preset not in VALID_WORKSPACE_PRESETS:
+            return None
+        return ActionCommand(kind="workspace", args={"preset": preset}, raw_line=cleaned)
+
+    if verb == "clipboard":
+        if len(tokens) < 2:
+            return None
+        op = tokens[1].lower()
+        if op not in VALID_CLIPBOARD_OPS:
+            return None
+        return ActionCommand(kind="clipboard", args={"op": op}, raw_line=cleaned)
+
+    if verb == "finder_action":
+        if len(tokens) < 2:
+            return None
+        op = tokens[1].lower()
+        if op not in VALID_FINDER_OPS:
+            return None
+        return ActionCommand(kind="finder_action", args={"op": op}, raw_line=cleaned)
+
+    if verb == "routine":
+        if len(tokens) < 2:
+            return None
+        op = tokens[1].lower()
+        if op not in VALID_ROUTINE_OPS:
+            return None
+        name = " ".join(tokens[2:]).strip() if len(tokens) > 2 else ""
+        return ActionCommand(kind="routine", args={"op": op, "name": name}, raw_line=cleaned)
+
+    if verb == "screen_qa":
+        if len(tokens) < 2:
+            return None
+        question = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="screen_qa", args={"question": question}, raw_line=cleaned)
+
+    if verb == "open_url":
+        if len(tokens) < 2:
+            return None
+        url = tokens[1]
+        app_name = " ".join(tokens[2:]) if len(tokens) > 2 else ""
+        return ActionCommand(kind="open_url", args={"url": url, "app": app_name}, raw_line=cleaned)
+
+    if verb == "open_path":
+        if len(tokens) < 2:
+            return None
+        path_str = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="open_path", args={"path": path_str}, raw_line=cleaned)
+
+    if verb == "window":
+        if len(tokens) < 2:
+            return None
+        op = tokens[1].lower()
+        if op not in VALID_WINDOW_OPS:
+            return None
+        return ActionCommand(kind="window", args={"op": op}, raw_line=cleaned)
 
     if verb in ("click", "double_click", "right_click", "move"):
         if len(tokens) < 3:
@@ -168,7 +275,14 @@ def parse_command_line(line: str) -> ActionCommand | None:
                 args={"shape": "circle", "x": x, "y": y, "radius": r, "label": label},
                 raw_line=cleaned,
             )
-        if shape in ("arrow", "box") and len(tokens) >= 6:
+        if shape == "sketch" and len(tokens) >= 3:
+            subject = " ".join(tokens[2:])
+            return ActionCommand(
+                kind="annotate",
+                args={"shape": "sketch", "subject": subject, "label": subject},
+                raw_line=cleaned,
+            )
+        if shape in ("arrow", "box", "highlight") and len(tokens) >= 6:
             try:
                 x1, y1, x2, y2 = float(tokens[2]), float(tokens[3]), float(tokens[4]), float(tokens[5])
             except ValueError:

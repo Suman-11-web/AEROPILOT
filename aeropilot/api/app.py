@@ -25,8 +25,11 @@ from aeropilot.diagnostics.health import collect_health_report
 from aeropilot.tasks.routines import RoutinePlan
 from aeropilot.vision.capture import ScreenFrame
 
+from pathlib import Path
+
 try:
     from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+    from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
     from pydantic import BaseModel, Field
 
     HAS_FASTAPI = True
@@ -36,20 +39,7 @@ except ImportError:
 
 MEDIA_HEADER = struct.Struct(">BdI")
 
-
-def create_fastapi_app(
-    brain: AgentBrain | None = None,
-    auth_token: str | None = None,
-):
-    """Build and return the configured FastAPI application."""
-    if not HAS_FASTAPI:
-        raise RuntimeError(
-            "FastAPI and Pydantic are not installed in this Python interpreter. "
-            "Run scripts/install.sh to create .venv with FastAPI, Uvicorn, Pydantic, WebSockets, and google-genai."
-        )
-
-    active_brain = brain or AgentBrain(config=AeroPilotConfig(provider="gemini", mode="dry_run"))
-    token = auth_token if auth_token is not None else secrets.token_urlsafe(24)
+if HAS_FASTAPI:
 
     class ObserveRequest(BaseModel):
         question: str = "What applications are open and what am I working on?"
@@ -58,6 +48,15 @@ def create_fastapi_app(
         goal: str = Field(..., min_length=1)
         mode: str | None = None
         approved: bool = False
+        image_base64: str = ""
+        active_app: str = ""
+        logical_width: float = 1440.0
+        logical_height: float = 900.0
+        ax_elements: list[dict[str, Any]] = Field(default_factory=list)
+
+    class ClipboardTransformRequest(BaseModel):
+        op: str = Field(..., pattern="^(fix_grammar|summarize)$")
+        text: str = Field(..., min_length=1, max_length=12000)
 
     class ActRequest(BaseModel):
         command: str = Field(..., min_length=1)
@@ -100,6 +99,22 @@ def create_fastapi_app(
     class MemoryRequest(BaseModel):
         text: str = Field(default="", max_length=2000)
 
+
+def create_fastapi_app(
+    brain: AgentBrain | None = None,
+    auth_token: str | None = None,
+):
+    """Build and return the configured FastAPI application."""
+    if not HAS_FASTAPI:
+        raise RuntimeError(
+            "FastAPI and Pydantic are not installed in this Python interpreter. "
+            "Run scripts/install.sh to create .venv with FastAPI, Uvicorn, Pydantic, WebSockets, and google-genai."
+        )
+
+    active_brain = brain or AgentBrain(config=AeroPilotConfig(provider="gemini", mode="dry_run"))
+    active_brain.controller.delegate_to_client = True
+    token = auth_token if auth_token is not None else secrets.token_urlsafe(24)
+
     def verify_token(authorization: str | None = Header(default=None)) -> None:
         if not token:
             return
@@ -112,6 +127,23 @@ def create_fastapi_app(
     app = FastAPI(title="AEROPILOT Cloud & Local Brain API", version=__version__)
     app.state.brain = active_brain
     app.state.auth_token = token
+
+    web_index = Path(__file__).resolve().parent.parent / "web" / "index.html"
+    repo_dist = Path(__file__).resolve().parent.parent.parent / "dist"
+
+    @app.get("/", response_class=HTMLResponse)
+    def landing_page() -> HTMLResponse:
+        if web_index.exists():
+            return HTMLResponse(web_index.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>AEROPILOT Cloud Brain</h1><p>API Online. Visit <a href='/health'>/health</a>.</p>")
+
+    @app.get("/download")
+    def download_dmg():
+        if repo_dist.exists():
+            dmgs = sorted(repo_dist.glob("AeroPilot-*.dmg"), reverse=True)
+            if dmgs:
+                return FileResponse(path=str(dmgs[0]), filename=dmgs[0].name, media_type="application/x-apple-diskimage")
+        return RedirectResponse(url="/#install")
 
     @app.get("/health")
     @app.get("/api/status")
@@ -168,9 +200,49 @@ def create_fastapi_app(
 
     @app.post("/api/tasks", dependencies=[Depends(verify_token)])
     def start_task(req: TaskRequest) -> dict[str, Any]:
-        task, stream = active_brain.stream_task(req.goal, mode=req.mode, approved=req.approved)
-        results = [r.to_dict() for r in stream]
-        return {"ok": True, "task": active_brain.tasks.get_task(task.task_id), "results": results}
+        try:
+            if req.image_base64:
+                img_bytes = base64.b64decode(req.image_base64)
+                frame = ScreenFrame(
+                    image_bytes=img_bytes,
+                    mime_type="image/jpeg",
+                    logical_width=req.logical_width,
+                    logical_height=req.logical_height,
+                    active_app=req.active_app,
+                )
+                active_brain.ingest_frame(frame, force=True)
+            if req.ax_elements:
+                active_brain.ingest_ax_tree(req.ax_elements, app_name=req.active_app)
+            task, stream = active_brain.stream_task(req.goal, mode=req.mode, approved=req.approved)
+            results = [r.to_dict() for r in stream]
+            return {"ok": True, "task": active_brain.tasks.get_task(task.task_id), "results": results}
+        except Exception as exc:
+            err_msg = str(exc) or exc.__class__.__name__
+            return {
+                "ok": False,
+                "task": {
+                    "task_id": "err_" + uuid.uuid4().hex[:8],
+                    "goal": req.goal,
+                    "mode": req.mode or active_brain.controller.mode.value,
+                    "status": "failed",
+                    "summary": f"AI provider error: {err_msg}",
+                },
+                "results": [],
+                "error": err_msg,
+            }
+
+    @app.post("/api/clipboard/transform", dependencies=[Depends(verify_token)])
+    def transform_clipboard(req: ClipboardTransformRequest) -> dict[str, Any]:
+        try:
+            instruction = (
+                "Fix all grammar, spelling, punctuation, and clarity issues while preserving meaning."
+                if req.op == "fix_grammar"
+                else "Summarize the following text clearly in 2-3 concise spoken-friendly sentences."
+            )
+            transformed = active_brain.provider.transform_text(instruction, req.text)
+            return {"ok": True, "result": transformed}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "result": req.text}
 
     @app.get("/api/tasks", dependencies=[Depends(verify_token)])
     def list_tasks(limit: int = 25) -> dict[str, Any]:

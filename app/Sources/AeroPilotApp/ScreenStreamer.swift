@@ -3,8 +3,9 @@ import CoreGraphics
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
-/// Live ScreenCaptureKit frame streamer with Private Mode (single-app isolation),
-/// sensitive-app exclusion, Retina scaling metadata, and change detection.
+/// Live ScreenCaptureKit frame streamer + on-demand high-accuracy Vision capture.
+/// Uses the exact Screen Recording permission granted to `AeroPilot.app` (far more reliable
+/// than shelling out to `/usr/sbin/screencapture`).
 @MainActor
 final class ScreenStreamer {
     var isStreaming: Bool = false
@@ -21,6 +22,7 @@ final class ScreenStreamer {
     var maxWidth: Int = 1280
     var fps: Double = 1.5
     var onStatusChange: ((String) -> Void)?
+    var authTokenProvider: (() -> String)?
 
     private var timer: Timer?
     private var lastPayloadHash: Int = 0
@@ -41,7 +43,7 @@ final class ScreenStreamer {
     func start() {
         guard !isStreaming else { return }
         isStreaming = true
-        let interval = max(0.35, 1.0 / max(0.2, fps))
+        let interval = max(0.45, 1.0 / max(0.2, fps))
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.captureAndPushFrame(force: false)
@@ -58,6 +60,65 @@ final class ScreenStreamer {
         timer = nil
     }
 
+    /// Capture a single crisp ScreenCaptureKit JPEG (excluding AeroPilot's own overlays)
+    /// and return it as a base64 string for instant Gemini Vision grounding & Screen Q&A.
+    func captureSingleFrameBase64() async -> String? {
+        guard Self.hasScreenRecordingPermission() else { return nil }
+        do {
+            let (jpegData, _, _, _, _, _, _, _) = try await captureJPEGPayload()
+            return jpegData.base64EncodedString()
+        } catch {
+            return nil
+        }
+    }
+
+    private func captureJPEGPayload() async throws -> (Data, Int, Int, Double, Double, Double, String, String) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first else {
+            throw NSError(domain: "AeroPilot.ScreenStreamer", code: 1, userInfo: [NSLocalizedDescriptionKey: "No active display"])
+        }
+
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let activeAppName = frontmost?.localizedName ?? "Desktop"
+        let activeBundle = frontmost?.bundleIdentifier ?? ""
+
+        let filter: SCContentFilter
+        if privateMode, !privateAppBundleID.isEmpty,
+           let targetApp = content.applications.first(where: { $0.bundleIdentifier == privateAppBundleID }) {
+            let targetWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == privateAppBundleID }
+            if let win = targetWindows.first {
+                filter = SCContentFilter(desktopIndependentWindow: win)
+            } else {
+                filter = SCContentFilter(display: display, including: [targetApp], exceptingWindows: [])
+            }
+        } else {
+            let excludedApps = content.applications.filter { excludedBundleIDs.contains($0.bundleIdentifier) }
+            filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+        }
+
+        let screen = NSScreen.main
+        let logicalW = Double(screen?.frame.width ?? CGFloat(display.width))
+        let logicalH = Double(screen?.frame.height ?? CGFloat(display.height))
+        let scale = Double(screen?.backingScaleFactor ?? 2.0)
+
+        let aspect = logicalH / max(1.0, logicalW)
+        let targetW = min(maxWidth, Int(logicalW * scale))
+        let targetH = max(1, Int(Double(targetW) * aspect))
+
+        let cfg = SCStreamConfiguration()
+        cfg.width = targetW
+        cfg.height = targetH
+        cfg.showsCursor = false
+        cfg.capturesAudio = false
+
+        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+            throw NSError(domain: "AeroPilot.ScreenStreamer", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encoding failed"])
+        }
+        return (jpegData, targetW, targetH, logicalW, logicalH, scale, activeAppName, activeBundle)
+    }
+
     func captureAndPushFrame(force: Bool = true) async {
         guard Self.hasScreenRecordingPermission() else {
             onStatusChange?("Screen Recording permission required")
@@ -65,51 +126,10 @@ final class ScreenStreamer {
         }
 
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first else { return }
+            let (jpegData, targetW, targetH, logicalW, logicalH, scale, activeAppName, activeBundle) = try await captureJPEGPayload()
 
-            let frontmost = NSWorkspace.shared.frontmostApplication
-            let activeAppName = frontmost?.localizedName ?? "Desktop"
-            let activeBundle = frontmost?.bundleIdentifier ?? ""
-
-            // Respect privacy exclusions
             if excludedBundleIDs.contains(activeBundle) {
                 onStatusChange?("Paused: excluded sensitive app (\(activeAppName))")
-                return
-            }
-
-            let filter: SCContentFilter
-            if privateMode, !privateAppBundleID.isEmpty,
-               let targetApp = content.applications.first(where: { $0.bundleIdentifier == privateAppBundleID }) {
-                let targetWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == privateAppBundleID }
-                if let win = targetWindows.first {
-                    filter = SCContentFilter(desktopIndependentWindow: win)
-                } else {
-                    filter = SCContentFilter(display: display, including: [targetApp], exceptingWindows: [])
-                }
-            } else {
-                let excludedApps = content.applications.filter { excludedBundleIDs.contains($0.bundleIdentifier) }
-                filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
-            }
-
-            let screen = NSScreen.main
-            let logicalW = Double(screen?.frame.width ?? CGFloat(display.width))
-            let logicalH = Double(screen?.frame.height ?? CGFloat(display.height))
-            let scale = Double(screen?.backingScaleFactor ?? 2.0)
-
-            let aspect = logicalH / max(1.0, logicalW)
-            let targetW = min(maxWidth, Int(logicalW * scale))
-            let targetH = max(1, Int(Double(targetW) * aspect))
-
-            let cfg = SCStreamConfiguration()
-            cfg.width = targetW
-            cfg.height = targetH
-            cfg.showsCursor = true
-            cfg.capturesAudio = false
-
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
-            let rep = NSBitmapImageRep(cgImage: cgImage)
-            guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.68]) else {
                 return
             }
 
@@ -130,6 +150,7 @@ final class ScreenStreamer {
                 activeBundleID: activeBundle,
                 force: force
             )
+            onStatusChange?("Live \(targetW)×\(targetH) · ScreenCaptureKit active")
         } catch {
             onStatusChange?("Capture paused: \(error.localizedDescription)")
         }
@@ -168,6 +189,9 @@ final class ScreenStreamer {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = authTokenProvider?(), !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         URLSession.shared.dataTask(with: req).resume()

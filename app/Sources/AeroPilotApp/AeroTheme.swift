@@ -175,7 +175,7 @@ struct AeroModePicker: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(selected ? AeroPalette.ink : AeroPalette.ink2)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 5)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
                     .background(

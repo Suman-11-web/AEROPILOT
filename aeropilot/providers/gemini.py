@@ -1,14 +1,18 @@
 """Google Gemini provider using the official google-genai Python SDK.
 
-Uses `from google import genai` (v1/v1beta) with configurable documented model IDs
-(default: `gemini-2.5-flash`; switchable to `gemini-3.5-flash` or any supported ID
-without code changes). Falls back cleanly to stdlib REST streaming if `google-genai`
-is not installed in the active Python environment.
+Features:
+  - Uses `from google import genai` with configurable model IDs (default: `gemini-2.5-flash`)
+  - Automatic exponential-backoff retry + multi-model fallback chain (`gemini-2.5-flash` ->
+    `gemini-2.5-flash-lite` -> `gemini-2.0-flash`) to eliminate transient 503/429 errors
+  - Live multimodal vision (JPEG screenshot + macOS Accessibility element table)
+  - Clean stdlib REST SSE fallback if `google-genai` is unavailable
 """
 
 from __future__ import annotations
 
 import json
+import time
+import urllib.error
 import urllib.request
 from typing import Iterator
 
@@ -28,43 +32,97 @@ except ImportError:
     HAS_GOOGLE_GENAI = False
 
 
+FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+)
+
+TRANSIENT_MARKERS: tuple[str, ...] = (
+    "503",
+    "429",
+    "500",
+    "502",
+    "504",
+    "unavailable",
+    "overloaded",
+    "resource_exhausted",
+    "temporarily",
+    "deadline",
+    "timeout",
+    "timed out",
+    "connection reset",
+)
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 500, 502, 503, 504):
+        return True
+    return any(marker in msg for marker in TRANSIENT_MARKERS)
+
+
 class GeminiProvider(PlannerProvider):
-    """Official Google Gemini multimodal provider for AEROPILOT."""
+    """Official Google Gemini multimodal provider for AEROPILOT with 503 retry & model fallback."""
 
     def __init__(self, config: AeroPilotConfig) -> None:
         self.config = config
 
+    def _candidate_models(self) -> list[str]:
+        primary = self.config.resolved_model()
+        chain: list[str] = [primary]
+        for m in FALLBACK_MODELS:
+            if m not in chain:
+                chain.append(m)
+        return chain
+
     def _build_sdk_client(self):
         api_key = self.config.resolved_api_key()
         if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured. Add it in Settings (macOS Keychain) or .env.")
+            raise RuntimeError("GEMINI_API_KEY is not configured. Add it in Settings or .env (server-side).")
         return genai.Client(api_key=api_key)
+
+    def _generate_with_retry(self, prompt: str, frame: ScreenFrame | None) -> str:
+        """Call Gemini generate_content with automatic 503/429 retry + fallback model chain."""
+        last_err: Exception | None = None
+        for model in self._candidate_models():
+            for attempt in range(2):
+                try:
+                    if HAS_GOOGLE_GENAI:
+                        client = self._build_sdk_client()
+                        contents: list[object] = [prompt]
+                        if frame is not None and frame.image_bytes:
+                            contents.append(
+                                genai_types.Part.from_bytes(data=frame.image_bytes, mime_type=frame.mime_type)
+                            )
+                        resp = client.models.generate_content(model=model, contents=contents)
+                        text = getattr(resp, "text", "") or ""
+                        if text.strip():
+                            return text
+                    else:
+                        text = "".join(self._rest_stream(prompt, frame, model=model))
+                        if text.strip():
+                            return text
+                except Exception as exc:
+                    last_err = exc
+                    if not _is_transient_error(exc):
+                        break
+                    time.sleep(0.55 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+        return ""
 
     def analyze_screen(self, question: str, frame: ScreenFrame | None) -> ScreenAnalysis:
         """Answer a natural-language question about the current screen using Gemini Vision."""
         prompt = (
             "You are AEROPILOT analyzing a macOS desktop screenshot. "
+            "Give a direct, concise, accurate spoken-friendly answer in `summary` (1-3 clear sentences). "
             "Respond ONLY with valid JSON matching: "
             '{"summary": "...", "visible_apps": ["..."], "active_task_guess": "...", '
             '"confidence": 0.9, "needs_clarification": false, "clarification_question": ""}.\n'
             f"User question: {question}"
         )
-        raw_text = ""
-        if HAS_GOOGLE_GENAI:
-            client = self._build_sdk_client()
-            contents: list[object] = [prompt]
-            if frame is not None and frame.image_bytes:
-                contents.append(
-                    genai_types.Part.from_bytes(data=frame.image_bytes, mime_type=frame.mime_type)
-                )
-            resp = client.models.generate_content(
-                model=self.config.resolved_model(),
-                contents=contents,
-            )
-            raw_text = getattr(resp, "text", "") or ""
-        else:
-            raw_text = "".join(self._rest_stream(prompt, frame))
-
+        raw_text = self._generate_with_retry(prompt, frame)
         cleaned = raw_text.strip()
         if cleaned.startswith("```"):
             cleaned = cleaned.strip("`").replace("json\n", "", 1).strip()
@@ -85,40 +143,80 @@ class GeminiProvider(PlannerProvider):
                 confidence=0.7,
             )
 
+    def transform_text(self, instruction: str, text: str) -> str:
+        """Transform clipboard text (fix grammar, summarize, etc.) with 503 retry + fallback."""
+        prompt = (
+            f"{instruction}\n"
+            "Return ONLY the transformed text with no markdown fences, quotes, or preamble.\n\n"
+            f"Input text:\n{text}"
+        )
+        result = self._generate_with_retry(prompt, frame=None).strip()
+        return result or text
+
     def stream_plan(
         self,
         goal: str,
         frame: ScreenFrame | None,
         mode: str = "dry_run",
         history: list[dict[str, str]] | None = None,
+        ax_summary: str = "",
     ) -> Iterator[str]:
-        prompt = f"{SYSTEM_PROMPT}\n\nExecution Mode: {mode}\nUser instruction: {goal}"
-        if HAS_GOOGLE_GENAI:
-            client = self._build_sdk_client()
-            contents: list[object] = [prompt]
-            if frame is not None and frame.image_bytes:
-                contents.append(
-                    genai_types.Part.from_bytes(data=frame.image_bytes, mime_type=frame.mime_type)
-                )
-            stream = client.models.generate_content_stream(
-                model=self.config.resolved_model(),
-                contents=contents,
-            )
-            for chunk in stream:
-                text = getattr(chunk, "text", None)
-                if text:
-                    yield str(text)
-            return
+        parts = [SYSTEM_PROMPT, f"\nExecution Mode: {mode}"]
+        if frame is not None and frame.active_app:
+            parts.append(f"Active macOS App: {frame.active_app}")
+        if ax_summary.strip():
+            parts.append(f"Visible Accessibility UI Elements (normalized 0..1000 coords):\n{ax_summary}")
+        if history:
+            recent = "\n".join(f"- {h.get('role', 'user')}: {h.get('content', '')}" for h in history[-4:])
+            parts.append(f"Recent Conversation Context:\n{recent}")
+        parts.append(f"User instruction: {goal}")
+        prompt = "\n\n".join(parts)
 
-        yield from self._rest_stream(prompt, frame)
+        last_err: Exception | None = None
+        for model in self._candidate_models():
+            for attempt in range(2):
+                emitted = False
+                try:
+                    if HAS_GOOGLE_GENAI:
+                        client = self._build_sdk_client()
+                        contents: list[object] = [prompt]
+                        if frame is not None and frame.image_bytes:
+                            contents.append(
+                                genai_types.Part.from_bytes(data=frame.image_bytes, mime_type=frame.mime_type)
+                            )
+                        stream = client.models.generate_content_stream(model=model, contents=contents)
+                        for chunk in stream:
+                            text = getattr(chunk, "text", None)
+                            if text:
+                                emitted = True
+                                yield str(text)
+                        if emitted:
+                            return
+                    else:
+                        for chunk in self._rest_stream(prompt, frame, model=model):
+                            emitted = True
+                            yield chunk
+                        if emitted:
+                            return
+                except Exception as exc:
+                    last_err = exc
+                    if emitted:
+                        # Partial stream already emitted; don't duplicate commands
+                        return
+                    if not _is_transient_error(exc):
+                        break
+                    time.sleep(0.55 * (attempt + 1))
 
-    def _rest_stream(self, prompt: str, frame: ScreenFrame | None) -> Iterator[str]:
-        model = self.config.resolved_model()
+        if last_err is not None:
+            raise last_err
+
+    def _rest_stream(self, prompt: str, frame: ScreenFrame | None, model: str | None = None) -> Iterator[str]:
+        active_model = model or self.config.resolved_model()
         api_key = self.config.resolved_api_key()
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
         base = self.config.resolved_base_url().rstrip("/")
-        url = f"{base}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
+        url = f"{base}/models/{active_model}:streamGenerateContent?alt=sse&key={api_key}"
 
         parts: list[dict[str, object]] = [{"text": prompt}]
         if frame is not None and frame.image_bytes:
@@ -137,7 +235,7 @@ class GeminiProvider(PlannerProvider):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=45) as resp:
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line.startswith("data:"):

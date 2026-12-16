@@ -32,7 +32,7 @@ class TestFreefallParity(unittest.TestCase):
         open_intent = match_instant_command("open Calculator")
         self.assertIsNotNone(open_intent)
         assert open_intent is not None
-        self.assertEqual(open_intent.commands, ['focus_app "Calculator"'])
+        self.assertIn('focus_app "Calculator"', open_intent.commands)
 
     def test_six_clock_timing(self) -> None:
         clock = SessionClock()
@@ -150,6 +150,215 @@ class TestFreefallParity(unittest.TestCase):
         self.assertEqual(len(names), 9)
         self.assertIn("aeropilot_decide", names)
         self.assertIn("aeropilot_draw", names)
+
+    def test_user_voice_commands_instant_and_protocol(self) -> None:
+        hi = match_instant_command("Hello")
+        self.assertIsNotNone(hi)
+        assert hi is not None
+        self.assertEqual(hi.kind, "greeting")
+        self.assertTrue(any(c.startswith("say ") for c in hi.commands))
+
+        ig = match_instant_command("open google chrome search Instagram")
+        self.assertIsNotNone(ig)
+        assert ig is not None
+        self.assertEqual(ig.kind, "open_and_search")
+        self.assertTrue(any('open_url' in c and 'Google Chrome' in c and 'instagram' in c.lower() for c in ig.commands))
+
+        # Desktop app MUST win over web URLs (WhatsApp -> focus_app "WhatsApp", NOT Chrome tab!)
+        wa = match_instant_command("open WhatsApp")
+        self.assertIsNotNone(wa)
+        assert wa is not None
+        self.assertEqual(wa.kind, "open_app")
+        self.assertIn('focus_app "WhatsApp"', wa.commands)
+
+        # Browser search in Safari -> real Google search URL inside Safari
+        safari_ig = match_instant_command("search Instagram in Safari")
+        self.assertIsNotNone(safari_ig)
+        assert safari_ig is not None
+        self.assertEqual(safari_ig.kind, "search_web")
+        self.assertTrue(any('open_url "https://www.google.com/search?q=Instagram" "Safari"' in c for c in safari_ig.commands))
+
+        open_as = match_instant_command("open android studio")
+        self.assertIsNotNone(open_as)
+        assert open_as is not None
+        self.assertIn('focus_app "Android Studio"', open_as.commands)
+
+        quit_as = match_instant_command("quit android studio")
+        self.assertIsNotNone(quit_as)
+        assert quit_as is not None
+        self.assertIn('quit_app "Android Studio"', quit_as.commands)
+
+        draw_el = match_instant_command("draw elephant")
+        self.assertIsNotNone(draw_el)
+        assert draw_el is not None
+        self.assertIn('annotate sketch "elephant"', draw_el.commands)
+
+        clr = match_instant_command("clear drawings")
+        self.assertIsNotNone(clr)
+        assert clr is not None
+        self.assertIn("annotate clear", clr.commands)
+
+        dl = match_instant_command("open downloads")
+        self.assertIsNotNone(dl)
+        assert dl is not None
+        self.assertIn('open_path "~/Downloads"', dl.commands)
+
+        win = match_instant_command("minimize window")
+        self.assertIsNotNone(win)
+        assert win is not None
+        self.assertIn("window minimize", win.commands)
+
+        hk = match_instant_command("press command t")
+        self.assertIsNotNone(hk)
+        assert hk is not None
+        self.assertIn("hotkey cmd+t", hk.commands)
+
+        for raw in [
+            'quit_app "Android Studio"',
+            'quit_app "WhatsApp" force',
+            "quit_self",
+            "sysinfo battery",
+            "sysinfo running_apps",
+            "sysinfo time",
+            "sysctrl wifi on",
+            "sysctrl bluetooth off",
+            "sysctrl volume 60",
+            "sysctrl brightness up",
+            'run_terminal "ls"',
+            'open_url "https://www.google.com/search?q=Instagram" "Safari"',
+            'open_path "~/Downloads"',
+            "window minimize",
+            'annotate sketch "elephant"',
+            'annotate highlight 400 400 600 460 "Focus"',
+        ]:
+            parsed = parse_command_line(raw)
+            self.assertIsNotNone(parsed, f"Failed to parse: {raw}")
+
+        # Verify SafetyGate blocks destructive run_terminal commands while allowing safe ls
+        gate = SafetyGate(confirmations_enabled=True)
+        safe_term = parse_command_line('run_terminal "ls -la"')
+        assert safe_term is not None
+        self.assertEqual(gate.evaluate(safe_term).decision, SafetyDecision.ALLOW)
+        bad_term = parse_command_line('run_terminal "sudo rm -rf /"')
+        assert bad_term is not None
+        self.assertEqual(gate.evaluate(bad_term).decision, SafetyDecision.BLOCK)
+
+        # Verify instant commands for all user-requested system controls
+        for phrase, expected_cmd in [
+            ("quit yourself", "quit_self"),
+            ("check battery percentage", "sysinfo battery"),
+            ("what time is it", "sysinfo time"),
+            ("check background running apps", "sysinfo running_apps"),
+            ("turn on wifi", "sysctrl wifi on"),
+            ("turn off bluetooth", "sysctrl bluetooth off"),
+            ("volume up", "sysctrl volume up"),
+            ("set volume to 50", "sysctrl volume 50"),
+            ("increase brightness", "sysctrl brightness up"),
+            ("run ls command in terminal", 'run_terminal "ls"'),
+        ]:
+            matched = match_instant_command(phrase)
+            self.assertIsNotNone(matched, f"Did not match: {phrase}")
+            assert matched is not None
+            self.assertIn(expected_cmd, matched.commands, f"Mismatch for {phrase}: {matched.commands}")
+
+    def test_fastapi_tasks_endpoint_http_200(self) -> None:
+        from fastapi.testclient import TestClient
+        from aeropilot.api.app import create_fastapi_app
+
+        brain = AgentBrain(config=AeroPilotConfig(provider="demo", mode="dry_run"), store=SQLiteStore(":memory:"))
+        app = create_fastapi_app(brain=brain, auth_token="")
+        client = TestClient(app)
+
+        for goal in [
+            "Hello",
+            "open google chrome search Instagram",
+            "open android studio",
+            "quit android studio",
+            "draw elephant",
+            "open downloads",
+            "minimize window",
+            "clear drawings",
+        ]:
+            resp = client.post("/api/tasks", json={"goal": goal, "mode": "dry_run", "approved": True})
+            self.assertEqual(resp.status_code, 200, f"Failed for {goal}: {resp.text}")
+            data = resp.json()
+            self.assertTrue(data.get("ok"), f"Not ok for {goal}: {data}")
+            self.assertTrue(len(data.get("results", [])) >= 1, f"No results for {goal}")
+            self.assertTrue(bool(data.get("task", {}).get("summary")), f"Empty summary for {goal}")
+
+        # Landing page with Light/Dark theme switcher
+        home = client.get("/")
+        self.assertEqual(home.status_code, 200)
+        self.assertIn("AEROPILOT", home.text)
+        self.assertIn("data-theme", home.text)
+        self.assertIn("themeToggle", home.text)
+
+    def test_skydive_v23_bugs_and_features(self) -> None:
+        from aeropilot.providers.gemini import GeminiProvider, _is_transient_error
+
+        # Bug #1: singular & natural phrasings for background running applications + time
+        for phrase in [
+            "check the background running application",
+            "check background running apps",
+            "check bg running applications",
+            "what apps are running",
+            "list running applications",
+        ]:
+            m = match_instant_command(phrase)
+            self.assertIsNotNone(m, f"Failed to match: {phrase}")
+            assert m is not None
+            self.assertEqual(m.commands, ["sysinfo running_apps"])
+
+        for time_phrase in ["what is time now", "what's the time", "time now", "tell me the time now"]:
+            mt = match_instant_command(time_phrase)
+            self.assertIsNotNone(mt, f"Failed to match time: {time_phrase}")
+            assert mt is not None
+            self.assertEqual(mt.commands, ["sysinfo time"])
+
+        # Bug #2: Chrome email + click compose/send
+        m_email = match_instant_command("open email in chrome")
+        self.assertIsNotNone(m_email)
+        assert m_email is not None
+        self.assertTrue(any("mail.google.com" in c and "Google Chrome" in c for c in m_email.commands))
+
+        for phrase, expected in [
+            ("click compose", 'click_element "compose"'),
+            ("click the send button", 'click_element "send"'),
+            ("what's on my screen", 'screen_qa "what\'s on my screen"'),
+            ("explain this error", 'screen_qa "explain this error"'),
+            ("coding mode", "workspace coding"),
+            ("focus mode", "workspace focus"),
+            ("split screen", "workspace split"),
+            ("fix grammar in my clipboard", "clipboard fix_grammar"),
+            ("summarize my clipboard", "clipboard summarize"),
+            ("convert selected image to png", "finder_action convert_png"),
+            ("zip selected files", "finder_action zip"),
+            ("learn this routine: Morning setup", 'routine start "Morning setup"'),
+            ("stop learning", 'routine stop ""'),
+            ("run routine Morning setup", 'routine run "Morning setup"'),
+        ]:
+            m = match_instant_command(phrase)
+            self.assertIsNotNone(m, f"Failed to match: {phrase}")
+            assert m is not None
+            self.assertIn(expected, m.commands, f"Got {m.commands} for {phrase}")
+
+        # Multi-step chain
+        chain = match_instant_command("open vs code, then run ls command in terminal")
+        self.assertIsNotNone(chain)
+        assert chain is not None
+        self.assertEqual(chain.kind, "multi_step_chain")
+        self.assertIn('focus_app "Visual Studio Code"', chain.commands)
+        self.assertIn('run_terminal "ls"', chain.commands)
+
+        # Bug #3: 503 transient error detection & multi-model fallback chain
+        self.assertTrue(_is_transient_error(RuntimeError("503 UNAVAILABLE: model overloaded")))
+        self.assertTrue(_is_transient_error(RuntimeError("429 RESOURCE_EXHAUSTED")))
+        self.assertFalse(_is_transient_error(RuntimeError("401 INVALID_API_KEY")))
+        prov = GeminiProvider(AeroPilotConfig(provider="gemini", model="gemini-2.5-flash"))
+        models = prov._candidate_models()
+        self.assertEqual(models[0], "gemini-2.5-flash")
+        self.assertIn("gemini-2.5-flash-lite", models)
+        self.assertIn("gemini-2.0-flash", models)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AEROPILOT — Autonomous macOS AI Computer-Use Agent</title>
+  <meta name="description" content="AEROPILOT is a native macOS AI computer-use agent with an always-on Bézier cursor, ScreenCaptureKit vision, continuous voice with barge-in, and AWS EC2 Cloud Brain." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elevated: rgba(15, 23, 42, 0.72);
+      --bg-card: rgba(17, 25, 44, 0.78);
+      --bg-card-hover: rgba(24, 36, 62, 0.88);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(56, 189, 248, 0.35);
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-soft: #cbd5e1;
+      --accent: #10b981;
+      --accent-2: #06b6d4;
+      --accent-3: #3b82f6;
+      --glow-1: rgba(16, 185, 129, 0.24);
+      --glow-2: rgba(6, 182, 212, 0.22);
+      --glow-3: rgba(59, 130, 246, 0.20);
+      --shadow-lg: 0 24px 64px -12px rgba(0, 0, 0, 0.65);
+      --desktop-bg: linear-gradient(135deg, #0b1224 0%, #111d38 50%, #091826 100%);
+      --dock-bg: rgba(15, 23, 42, 0.78);
+      --code-bg: rgba(2, 6, 23, 0.75);
+      --pill-bg: rgba(16, 185, 129, 0.12);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f6f8fc;
+      --bg-elevated: rgba(255, 255, 255, 0.82);
+      --bg-card: rgba(255, 255, 255, 0.90);
+      --bg-card-hover: rgba(255, 255, 255, 1);
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(6, 182, 212, 0.42);
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #334155;
+      --accent: #059669;
+      --accent-2: #0891b2;
+      --accent-3: #2563eb;
+      --glow-1: rgba(16, 185, 129, 0.14);
+      --glow-2: rgba(6, 182, 212, 0.14);
+      --glow-3: rgba(37, 99, 235, 0.12);
+      --shadow-lg: 0 24px 54px -16px rgba(15, 23, 42, 0.14);
+      --desktop-bg: linear-gradient(135deg, #e0f2fe 0%, #ecfeff 50%, #f0fdf4 100%);
+      --dock-bg: rgba(255, 255, 255, 0.82);
+      --code-bg: rgba(15, 23, 42, 0.05);
+      --pill-bg: rgba(5, 150, 105, 0.10);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+      transition: background 0.45s cubic-bezier(.22,1,.36,1), color 0.35s ease;
+      line-height: 1.6;
+    }
+
+    /* Animated Ambient Mesh Background */
+    .ambient-mesh {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .orb {
+      position: absolute;
+      border-radius: 999px;
+      filter: blur(90px);
+      opacity: 0.75;
+      animation: floatOrb 18s ease-in-out infinite alternate;
+      transition: background 0.5s ease;
+    }
+    .orb-1 {
+      width: 520px; height: 520px;
+      top: -140px; left: -100px;
+      background: radial-gradient(circle, var(--glow-1), transparent 70%);
+    }
+    .orb-2 {
+      width: 560px; height: 560px;
+      top: 12%; right: -140px;
+      background: radial-gradient(circle, var(--glow-2), transparent 70%);
+      animation-delay: -6s;
+    }
+    .orb-3 {
+      width: 480px; height: 480px;
+      bottom: -140px; left: 32%;
+      background: radial-gradient(circle, var(--glow-3), transparent 70%);
+      animation-delay: -11s;
+    }
+    @keyframes floatOrb {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(40px, 30px) scale(1.08); }
+      100% { transform: translate(-30px, -25px) scale(0.96); }
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      transition: background 0.4s ease, border-color 0.4s ease;
+    }
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 70px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      font-size: 1.05rem;
+    }
+    .brand-icon {
+      width: 36px; height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2), var(--accent-3));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 8px 22px -6px var(--glow-1);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+    }
+    .nav-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+      transition: color 0.2s ease;
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* Live Status Pill */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--pill-bg);
+      border: 1px solid var(--border-strong);
+      color: var(--accent);
+      font-family: "JetBrains Mono", monospace;
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: pulseDot 2s infinite;
+    }
+    @keyframes pulseDot {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+      70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+
+    /* Theme Toggle */
+    .theme-toggle {
+      width: 42px; height: 42px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: transform 0.25s ease, border-color 0.25s ease, background 0.3s ease;
+    }
+    .theme-toggle:hover {
+      transform: translateY(-1px) rotate(12deg);
+      border-color: var(--border-strong);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 12px 22px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.94rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.22s ease, box-shadow 0.25s ease, background 0.25s ease, border-color 0.25s ease;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #ffffff;
+      box-shadow: 0 12px 28px -8px var(--glow-1);
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 18px 36px -8px var(--glow-2);
+    }
+    .btn-secondary {
+      background: var(--bg-card);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      background: var(--bg-card-hover);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 76px 0 56px;
+      text-align: center;
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 15px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: var(--text-soft);
+      margin-bottom: 24px;
+    }
+    .hero-badge span {
+      color: var(--accent);
+      font-family: "JetBrains Mono", monospace;
+    }
+    .hero h1 {
+      font-size: clamp(2.5rem, 6vw, 4.4rem);
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1.07;
+      max-width: 900px;
+      margin: 0 auto 20px;
+    }
+    .gradient-text {
+      background: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 50%, var(--accent-3) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero p {
+      font-size: clamp(1.04rem, 1.8vw, 1.22rem);
+      color: var(--text-muted);
+      max-width: 680px;
+      margin: 0 auto 34px;
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .hero-meta {
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      font-family: "JetBrains Mono", monospace;
+    }
+
+    /* Interactive Animated Stage */
+    .stage-wrap {
+      margin: 48px auto 0;
+      max-width: 980px;
+      border-radius: 22px;
+      padding: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-lg);
+      position: relative;
+    }
+    .macos-screen {
+      position: relative;
+      height: 430px;
+      border-radius: 14px;
+      background: var(--desktop-bg);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .macos-menubar {
+      height: 28px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: var(--dock-bg);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-soft);
+    }
+    .mock-window {
+      position: absolute;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(620px, 88%);
+      height: 240px;
+      border-radius: 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+      padding: 14px 18px;
+      text-align: left;
+    }
+    .win-dots {
+      display: flex;
+      gap: 7px;
+      margin-bottom: 14px;
+    }
+    .win-dots span {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+    .win-dots .r { background: #ef4444; }
+    .win-dots .y { background: #f59e0b; }
+    .win-dots .g { background: #10b981; }
+    .mock-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .mock-compose {
+      padding: 8px 16px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent-3), var(--accent-2));
+      color: #fff;
+      font-size: 0.82rem;
+      font-weight: 700;
+      position: relative;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .mock-compose.active {
+      transform: scale(1.06);
+      box-shadow: 0 0 0 6px rgba(6, 182, 212, 0.28);
+    }
+    .mock-lines {
+      display: grid;
+      gap: 10px;
+    }
+    .mock-line {
+      height: 12px;
+      border-radius: 6px;
+      background: var(--border);
+    }
+
+    /* Animated Skydive Voice HUD Bar */
+    .voice-hud {
+      position: absolute;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--dock-bg);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 14px 36px -8px var(--glow-2);
+      z-index: 6;
+    }
+    .wave-bars {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 20px;
+    }
+    .wave-bars span {
+      width: 3px;
+      border-radius: 4px;
+      background: linear-gradient(180deg, var(--accent), var(--accent-2));
+      animation: wave 1.15s ease-in-out infinite;
+    }
+    .wave-bars span:nth-child(2) { animation-delay: 0.12s; }
+    .wave-bars span:nth-child(3) { animation-delay: 0.24s; }
+    .wave-bars span:nth-child(4) { animation-delay: 0.36s; }
+    .wave-bars span:nth-child(5) { animation-delay: 0.48s; }
+    .wave-bars span:nth-child(6) { animation-delay: 0.20s; }
+    @keyframes wave {
+      0%, 100% { height: 5px; opacity: 0.6; }
+      50% { height: 20px; opacity: 1; }
+    }
+    .voice-text {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    /* Dock Mock */
+    .macos-dock {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      padding: 8px 14px;
+      border-radius: 16px;
+      background: var(--dock-bg);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+    }
+    .dock-icon {
+      width: 38px; height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 0.74rem;
+      font-weight: 800;
+      color: #fff;
+      transition: transform 0.25s ease, box-shadow 0.25s ease;
+    }
+    .dock-icon.active {
+      transform: translateY(-6px) scale(1.12);
+      box-shadow: 0 10px 20px -4px rgba(16, 185, 129, 0.5);
+    }
+
+    /* Animated Bézier AEROPILOT Cursor */
+    .aero-cursor {
+      position: absolute;
+      left: 140px;
+      top: 150px;
+      z-index: 12;
+      pointer-events: none;
+      transition: left 1.15s cubic-bezier(.22,1,.36,1), top 1.15s cubic-bezier(.22,1,.36,1);
+    }
+    .cursor-halo {
+      position: absolute;
+      width: 38px; height: 38px;
+      border-radius: 50%;
+      left: -13px; top: -13px;
+      border: 2px solid var(--accent);
+      opacity: 0.55;
+      animation: haloPulse 1.8s ease-out infinite;
+    }
+    @keyframes haloPulse {
+      0% { transform: scale(0.75); opacity: 0.8; }
+      100% { transform: scale(1.65); opacity: 0; }
+    }
+    .cursor-pill {
+      position: absolute;
+      left: 22px;
+      top: 16px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(6, 182, 212, 0.35);
+    }
+
+    /* Sections */
+    section {
+      padding: 72px 0;
+    }
+    .section-head {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 44px;
+    }
+    .section-head h2 {
+      font-size: clamp(1.8rem, 3.6vw, 2.7rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 12px;
+    }
+    .section-head p {
+      color: var(--text-muted);
+      font-size: 1.02rem;
+    }
+
+    /* Bento Grid */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 26px;
+      transition: transform 0.28s ease, border-color 0.28s ease, background 0.3s ease;
+      position: relative;
+      overflow: hidden;
+    }
+    .card:hover {
+      transform: translateY(-4px);
+      border-color: var(--border-strong);
+      background: var(--bg-card-hover);
+    }
+    .card-icon {
+      width: 44px; height: 44px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 16px;
+      background: var(--pill-bg);
+      color: var(--accent);
+      font-size: 1.25rem;
+    }
+    .card h3 {
+      font-size: 1.12rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .card p {
+      color: var(--text-muted);
+      font-size: 0.93rem;
+    }
+
+    /* Modes + Install Strip */
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .mode-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .mode-tag {
+      display: inline-block;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    .mode-card h4 { font-size: 1rem; margin-bottom: 6px; }
+    .mode-card p { font-size: 0.87rem; color: var(--text-muted); }
+
+    /* Install Box */
+    .install-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      padding: 36px;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 28px;
+      align-items: center;
+      box-shadow: var(--shadow-lg);
+    }
+    .code-snippet {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.82rem;
+      color: var(--text-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { border-color: var(--border-strong); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 34px 0 46px;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .footer-inner a {
+      color: var(--text-soft);
+      text-decoration: none;
+    }
+    .footer-inner a:hover { color: var(--accent); }
+
+    /* Reveal animation */
+    .reveal {
+      opacity: 0;
+      transform: translateY(20px);
+      transition: opacity 0.65s ease, transform 0.65s cubic-bezier(.22,1,.36,1);
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 920px) {
+      .bento { grid-template-columns: 1fr; }
+      .modes-grid { grid-template-columns: repeat(2, 1fr); }
+      .install-box { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 560px) {
+      .modes-grid { grid-template-columns: 1fr; }
+      .status-pill { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-mesh">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <header>
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3L4 20L12 16L20 20L12 3Z" fill="#ffffff" />
+          </svg>
+        </div>
+        <span>AEROPILOT</span>
+      </a>
+
+      <nav class="nav-links">
+        <a href="#features">Capabilities</a>
+        <a href="#modes">Safety Modes</a>
+        <a href="#install">Download</a>
+        <a href="https://github.com/Suman-11-web/AEROPILOT" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="status-pill" id="brainStatus">
+          <span class="status-dot"></span>
+          <span id="brainStatusText">Brain Connecting...</span>
+        </div>
+        <button class="theme-toggle" id="themeToggle" aria-label="Toggle Light and Dark theme" title="Switch Light / Dark theme">
+          <svg id="iconSun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="iconMoon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="hero-badge">
+          <span>v2.4.0</span> · Native Swift 6 + ScreenCaptureKit + AWS EC2 Cloud Brain
+        </div>
+        <h1>
+          Control your entire Mac with <span class="gradient-text">voice, vision, and a living cursor.</span>
+        </h1>
+        <p>
+          AEROPILOT sees your screen through native ScreenCaptureKit, glides your real cursor along human Bézier paths, verifies every click with self-healing Accessibility, and runs its Gemini Brain securely on AWS EC2.
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="/download">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Download macOS .dmg (v2.4.0)
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/Suman-11-web/AEROPILOT" target="_blank" rel="noopener">
+            View Source on GitHub
+          </a>
+        </div>
+        <div class="hero-meta">Apple Silicon &amp; macOS · Esc×2 Instant Emergency Stop · Zero API Keys on Client</div>
+
+        <div class="stage-wrap reveal">
+          <div class="macos-screen" id="demoStage">
+            <div class="macos-menubar">
+              <span> &nbsp; AEROPILOT · Live Drive</span>
+              <span>Cmd+D Voice &nbsp;·&nbsp; Esc×2 Stop</span>
+            </div>
+
+            <div class="mock-window">
+              <div class="win-dots"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+              <div class="mock-toolbar">
+                <div style="font-weight:700;font-size:0.95rem;">Mail — Chrome AXEnhancedUserInterface</div>
+                <div class="mock-compose" id="demoCompose">+ Compose</div>
+              </div>
+              <div class="mock-lines">
+                <div class="mock-line" style="width:86%"></div>
+                <div class="mock-line" style="width:72%"></div>
+                <div class="mock-line" style="width:92%"></div>
+                <div class="mock-line" style="width:60%"></div>
+              </div>
+            </div>
+
+            <div class="voice-hud">
+              <div class="wave-bars">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div class="voice-text" id="demoVoiceText">"Open WhatsApp from Dock"</div>
+            </div>
+
+            <div class="macos-dock">
+              <div class="dock-icon" id="dockFinder" style="background:linear-gradient(135deg,#38bdf8,#2563eb);">Fi</div>
+              <div class="dock-icon" id="dockChrome" style="background:linear-gradient(135deg,#f59e0b,#ef4444);">Ch</div>
+              <div class="dock-icon" id="dockWhatsApp" style="background:linear-gradient(135deg,#22c55e,#10b981);">WA</div>
+              <div class="dock-icon" id="dockCode" style="background:linear-gradient(135deg,#06b6d4,#3b82f6);">VS</div>
+              <div class="dock-icon" id="dockTerm" style="background:linear-gradient(135deg,#334155,#0f172a);">$_</div>
+            </div>
+
+            <div class="aero-cursor" id="demoCursor">
+              <div class="cursor-halo"></div>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M4 3L11 21L13.8 14.2L20.5 11.5L4 3Z" fill="#10b981" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round" />
+              </svg>
+              <div class="cursor-pill" id="demoCursorLabel">AEROPILOT Standby</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2>Built like a native macOS co-pilot, not a brittle script</h2>
+          <p>Every layer—from continuous on-device speech to ScreenCaptureKit vision and self-healing Accessibility—works together in real time.</p>
+        </div>
+
+        <div class="bento">
+          <div class="card reveal">
+            <div class="card-icon">🎯</div>
+            <h3>Always-On Human Lockstep Cursor</h3>
+            <p>Stays persistently visible whenever Voice or Screen Stream is active, gliding both the glowing comet cursor and your real macOS pointer along natural Bézier curves.</p>
+          </div>
+          <div class="card reveal">
+            <div class="card-icon">👁️</div>
+            <h3>Native ScreenCaptureKit + AX Vision</h3>
+            <p>Captures crisp Retina frames via <code>SCScreenshotManager</code>, enables Chrome's <code>AXEnhancedUserInterface</code>, and falls back to Gemini Vision for Dock icons and web buttons.</p>
+          </div>
+          <div class="card reveal">
+            <div class="card-icon">🎙️</div>
+            <h3>Continuous Voice + Barge-In</h3>
+            <p>On-device Apple Speech with speaker-echo filtering, optional "Hey Aero" wake word, and instant zero-latency handling for time, battery, Wi-Fi, Bluetooth, volume, and brightness.</p>
+          </div>
+          <div class="card reveal">
+            <div class="card-icon">🛡️</div>
+            <h3>Self-Healing Click Verification</h3>
+            <p>Snapshots UI state before and after every click. If an action didn't register, AEROPILOT automatically retries via <code>AXPress</code> instead of blindly assuming success.</p>
+          </div>
+          <div class="card reveal">
+            <div class="card-icon">⚡</div>
+            <h3>Workspace Presets &amp; Routines</h3>
+            <p>Say "Coding mode", "Focus mode", or "Learn this routine: Morning setup" to tile windows, transform clipboard text, convert Finder images, or replay recorded workflows.</p>
+          </div>
+          <div class="card reveal">
+            <div class="card-icon">☁️</div>
+            <h3>AWS EC2 Cloud Brain + 503 Failover</h3>
+            <p>Gemini API keys stay strictly server-side on EC2 behind Bearer auth and WebSockets, with automatic exponential backoff and model failover across Gemini 2.5 Flash &amp; Flash-Lite.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="modes">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2>Four safety-gated execution modes</h2>
+          <p>Switch instantly from the Menu Bar or Command HUD, and halt any action immediately with double-tap <code>Esc</code>.</p>
+        </div>
+        <div class="modes-grid">
+          <div class="mode-card reveal">
+            <span class="mode-tag">LIVE DRIVE</span>
+            <h4>Full Human Control</h4>
+            <p>Glides the real cursor, clicks Dock icons &amp; buttons, runs Terminal commands, and executes multi-app chains.</p>
+          </div>
+          <div class="mode-card reveal">
+            <span class="mode-tag">GUIDE MODE</span>
+            <h4>Interactive Step Rings</h4>
+            <p>Draws glowing numbered circles, arrows, and callout cards over your UI so you stay in the driver's seat.</p>
+          </div>
+          <div class="mode-card reveal">
+            <span class="mode-tag">BACKGROUND AX</span>
+            <h4>Silent Accessibility</h4>
+            <p>Dispatches Accessibility presses and typing directly to target elements without hijacking your desktop focus.</p>
+          </div>
+          <div class="mode-card reveal">
+            <span class="mode-tag">DRY RUN</span>
+            <h4>Zero-Input Preview</h4>
+            <p>Plans every step and runs SafetyGate policy checks with zero OS mouse or keyboard input.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="install-box reveal">
+          <div>
+            <h2 style="font-size:1.9rem;font-weight:800;margin-bottom:10px;">Install AEROPILOT on macOS</h2>
+            <p style="color:var(--text-muted);margin-bottom:22px;">
+              Download the signed <code>AeroPilot-v2.4.0-macos.dmg</code>, drag <strong>AeroPilot.app</strong> into <strong>Applications</strong>, and connect it to this Cloud Brain in Settings → AI Providers.
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;">
+              <a class="btn btn-primary" href="/download">Download .dmg Installer</a>
+              <a class="btn btn-secondary" href="/health" target="_blank">Inspect /health JSON</a>
+            </div>
+          </div>
+          <div style="display:grid;gap:12px;">
+            <div style="font-size:0.82rem;font-weight:700;color:var(--text-muted);letter-spacing:0.04em;text-transform:uppercase;">Quick Connect Endpoint</div>
+            <div class="code-snippet">
+              <code id="endpointUrl">https://your-ec2-host</code>
+              <button class="copy-btn" onclick="copyText('endpointUrl', this)">Copy</button>
+            </div>
+            <div style="font-size:0.82rem;font-weight:700;color:var(--text-muted);letter-spacing:0.04em;text-transform:uppercase;">Clone &amp; Self-Host</div>
+            <div class="code-snippet">
+              <code id="cloneCmd">git clone https://github.com/Suman-11-web/AEROPILOT.git</code>
+              <button class="copy-btn" onclick="copyText('cloneCmd', this)">Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div><strong>AEROPILOT</strong> v2.4.0 · Built for macOS &amp; AWS EC2</div>
+      <div style="display:flex;gap:20px;">
+        <a href="/health" target="_blank">API Health</a>
+        <a href="/download">macOS DMG</a>
+        <a href="https://github.com/Suman-11-web/AEROPILOT" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // 1. Light / Dark Theme Switcher (persisted + system preference)
+    const root = document.documentElement;
+    const toggleBtn = document.getElementById("themeToggle");
+    const iconSun = document.getElementById("iconSun");
+    const iconMoon = document.getElementById("iconMoon");
+
+    function applyTheme(theme) {
+      root.setAttribute("data-theme", theme);
+      localStorage.setItem("aeropilot_theme", theme);
+      iconSun.style.display = theme === "dark" ? "block" : "none";
+      iconMoon.style.display = theme === "light" ? "block" : "none";
+    }
+    const savedTheme = localStorage.getItem("aeropilot_theme")
+      || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    applyTheme(savedTheme);
+    toggleBtn.addEventListener("click", () => {
+      applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    });
+
+    // 2. Populate current origin for Quick Connect
+    document.getElementById("endpointUrl").textContent = window.location.origin;
+
+    function copyText(id, btn) {
+      const txt = document.getElementById(id).textContent;
+      navigator.clipboard.writeText(txt).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => btn.textContent = prev, 1600);
+      });
+    }
+
+    // 3. Live Cloud Brain /health polling
+    async function checkBrainHealth() {
+      const el = document.getElementById("brainStatusText");
+      const start = performance.now();
+      try {
+        const res = await fetch("/health", { cache: "no-store" });
+        const ms = Math.round(performance.now() - start);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const model = data.model || "gemini-2.5-flash";
+        el.textContent = `Brain Online · ${model} (${ms}ms)`;
+      } catch {
+        el.textContent = "Cloud Brain Standby";
+      }
+    }
+    checkBrainHealth();
+    setInterval(checkBrainHealth, 15000);
+
+    // 4. Animated Living Cursor Choreography inside Hero Stage
+    const cursor = document.getElementById("demoCursor");
+    const cursorLabel = document.getElementById("demoCursorLabel");
+    const voiceText = document.getElementById("demoVoiceText");
+    const composeBtn = document.getElementById("demoCompose");
+    const dockWA = document.getElementById("dockWhatsApp");
+    const dockChrome = document.getElementById("dockChrome");
+    const dockTerm = document.getElementById("dockTerm");
+
+    const keyframes = [
+      {
+        target: () => dockWA,
+        label: "Clicking WhatsApp (Dock)",
+        voice: "\"Open WhatsApp from Dock\"",
+        highlight: dockWA
+      },
+      {
+        target: () => composeBtn,
+        label: "Vision → Compose",
+        voice: "\"Click Compose in Chrome\"",
+        highlight: composeBtn
+      },
+      {
+        target: () => dockTerm,
+        label: "Terminal: ls -la",
+        voice: "\"Open Terminal and run ls\"",
+        highlight: dockTerm
+      },
+      {
+        target: () => dockChrome,
+        label: "AEROPILOT Listening",
+        voice: "\"What is time now?\" → Instant",
+        highlight: dockChrome
+      }
+    ];
+
+    let stepIdx = 0;
+    function runCursorStep() {
+      const stage = document.getElementById("demoStage").getBoundingClientRect();
+      [composeBtn, dockWA, dockChrome, dockTerm].forEach(el => el.classList.remove("active"));
+      const kf = keyframes[stepIdx % keyframes.length];
+      const rect = kf.target().getBoundingClientRect();
+      const x = rect.left - stage.left + rect.width * 0.5;
+      const y = rect.top - stage.top + rect.height * 0.5;
+      cursor.style.left = `${Math.round(x)}px`;
+      cursor.style.top = `${Math.round(y)}px`;
+      cursorLabel.textContent = kf.label;
+      voiceText.textContent = kf.voice;
+      setTimeout(() => kf.highlight.classList.add("active"), 700);
+      stepIdx++;
+    }
+    setTimeout(runCursorStep, 500);
+    setInterval(runCursorStep, 3000);
+
+    // 5. Scroll Reveal Observer
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        if (e.isIntersecting) e.target.classList.add("visible");
+      });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>

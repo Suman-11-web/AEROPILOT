@@ -104,7 +104,8 @@ SENSITIVE_FIELD_STEMS: re.Pattern[str] = re.compile(
 )
 
 SAFE_READONLY_KINDS = {
-    "annotate", "say", "wait", "done", "move", "scroll", "focus_app",
+    "annotate", "say", "wait", "done", "move", "scroll", "focus_app", "sysinfo",
+    "screen_qa", "clipboard", "routine", "workspace",
     "box", "circle", "arrow", "label", "card", "step", "clear", "erase", "answer",
 }
 COORDINATE_KINDS = {"click", "double_click", "right_click", "move", "drag"}
@@ -241,9 +242,9 @@ class SafetyGate:
                 tier="tier1_drag_gate",
             )
 
-        # 4. Tier-1 hard blocks on typed text (with shell obfuscation normalization)
-        if cmd.kind == "type":
-            raw_text = str(cmd.args.get("text", ""))
+        # 4. Tier-1 hard blocks on typed text & terminal commands (with shell obfuscation normalization)
+        if cmd.kind in ("type", "run_terminal"):
+            raw_text = str(cmd.args.get("text", cmd.args.get("command", "")))
             normalized = normalize_shell_text(raw_text)
             for candidate in (raw_text, normalized):
                 for pattern, message in HARD_BLOCK_PATTERNS:

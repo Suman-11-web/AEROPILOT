@@ -82,11 +82,18 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
 
     private func wireStateNavigation() {
         state.onOpenStudio = { [weak self] tab in
-            self?.popover.performClose(nil)
-            self?.openStudio(tab: tab)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.popover.isShown {
+                    self.popover.performClose(nil)
+                }
+                self.openStudio(tab: tab)
+            }
         }
         state.onToggleHUD = { [weak self] in
-            self?.toggleCommandHUD()
+            DispatchQueue.main.async {
+                self?.toggleCommandHUD()
+            }
         }
     }
 
@@ -208,6 +215,7 @@ final class AeroPilotAppDelegate: NSObject, NSApplicationDelegate {
             studioWindow = win
         }
         NSApp.activate(ignoringOtherApps: true)
+        studioWindow?.orderFrontRegardless()
         studioWindow?.makeKeyAndOrderFront(nil)
     }
 

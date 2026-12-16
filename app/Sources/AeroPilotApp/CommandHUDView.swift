@@ -43,34 +43,45 @@ struct CommandHUDView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
 
-            if let prompt = state.confirmPrompt {
+            if state.confirmPrompt != nil || state.activeTask != nil || state.latestAnswer != nil || !state.tasks.isEmpty {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 0) {
+                        if let prompt = state.confirmPrompt {
+                            Divider().overlay(AeroPalette.border)
+                            confirmCard(prompt)
+                                .padding(12)
+                        }
+
+                        if let active = state.activeTask {
+                            Divider().overlay(AeroPalette.border)
+                            activeTaskCard(active)
+                                .padding(12)
+                        }
+
+                        if let answer = state.latestAnswer {
+                            Divider().overlay(AeroPalette.border)
+                            answerCard(answer)
+                                .padding(12)
+                        }
+
+                        Divider().overlay(AeroPalette.border)
+                        recentTasksSection
+                            .padding(12)
+                    }
+                }
+                .frame(maxHeight: 240)
+            } else {
                 Divider().overlay(AeroPalette.border)
-                confirmCard(prompt)
+                recentTasksSection
                     .padding(14)
             }
-
-            if let active = state.activeTask {
-                Divider().overlay(AeroPalette.border)
-                activeTaskCard(active)
-                    .padding(14)
-            }
-
-            if let answer = state.latestAnswer {
-                Divider().overlay(AeroPalette.border)
-                answerCard(answer)
-                    .padding(14)
-            }
-
-            Divider().overlay(AeroPalette.border)
-            recentTasksSection
-                .padding(14)
 
             Divider().overlay(AeroPalette.border)
             footerBar
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
         }
-        .frame(width: isFloatingHUD ? 430 : 390)
+        .frame(width: isFloatingHUD ? 450 : 424)
         .background(AeroPalette.bg)
         .preferredColorScheme(.dark)
     }

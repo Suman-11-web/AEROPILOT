@@ -127,42 +127,56 @@ class AeroPilotConfig:
 
 
 def load_config(path: Path | None = None) -> AeroPilotConfig:
-    """Load configuration from TOML file, falling back cleanly to defaults."""
+    """Load configuration from TOML file and apply environment (.env) overrides."""
     cfg_path = path or DEFAULT_CONFIG_PATH
     cfg = AeroPilotConfig()
-    if not cfg_path.exists():
-        return cfg
+    if cfg_path.exists():
+        with cfg_path.open("rb") as fh:
+            raw = tomllib.load(fh)
 
-    with cfg_path.open("rb") as fh:
-        raw = tomllib.load(fh)
+        core = raw.get("aeropilot", raw)
+        for key in (
+            "provider",
+            "model",
+            "fast_model",
+            "api_key",
+            "mode",
+            "execution_mode",
+            "mouse_speed",
+            "confirmations",
+            "private_mode",
+            "private_app_bundle_id",
+            "hide_aeropilot_window",
+            "max_image_width",
+            "frame_diff_threshold",
+            "target_fps",
+            "host",
+            "port",
+        ):
+            if key in core:
+                setattr(cfg, key, core[key])
 
-    core = raw.get("aeropilot", raw)
-    for key in (
-        "provider",
-        "model",
-        "fast_model",
-        "api_key",
-        "mode",
-        "execution_mode",
-        "mouse_speed",
-        "confirmations",
-        "private_mode",
-        "private_app_bundle_id",
-        "hide_aeropilot_window",
-        "max_image_width",
-        "frame_diff_threshold",
-        "target_fps",
-        "host",
-        "port",
-    ):
-        if key in core:
-            setattr(cfg, key, core[key])
+        if "excluded_apps" in core and isinstance(core["excluded_apps"], list):
+            cfg.excluded_apps = [str(x) for x in core["excluded_apps"]]
 
-    if "excluded_apps" in core and isinstance(core["excluded_apps"], list):
-        cfg.excluded_apps = [str(x) for x in core["excluded_apps"]]
+        if "base_urls" in raw and isinstance(raw["base_urls"], dict):
+            for k, v in raw["base_urls"].items():
+                cfg.base_urls[str(k)] = str(v)
 
-    if "base_urls" in raw and isinstance(raw["base_urls"], dict):
-        for k, v in raw["base_urls"].items():
-            cfg.base_urls[str(k)] = str(v)
+    # Apply environment overrides (.env / shell) even when config.toml does not exist
+    env_provider = os.environ.get("AEROPILOT_PROVIDER", "").strip().lower()
+    if env_provider:
+        cfg.provider = env_provider
+    elif os.environ.get("GEMINI_API_KEY", "").strip() and cfg.provider == "demo":
+        cfg.provider = "gemini"
+
+    if os.environ.get("AEROPILOT_GEMINI_MODEL", "").strip():
+        cfg.model = os.environ["AEROPILOT_GEMINI_MODEL"].strip()
+    if os.environ.get("AEROPILOT_MODE", "").strip():
+        cfg.mode = os.environ["AEROPILOT_MODE"].strip()
+    if os.environ.get("AEROPILOT_HOST", "").strip():
+        cfg.host = os.environ["AEROPILOT_HOST"].strip()
+    if os.environ.get("AEROPILOT_PORT", "").strip().isdigit():
+        cfg.port = int(os.environ["AEROPILOT_PORT"].strip())
 
     return cfg

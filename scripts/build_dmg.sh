@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-2.4.0}"
 APP_NAME="AeroPilot"
 BUILD_DIR="${ROOT_DIR}/app/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
@@ -20,11 +20,15 @@ swiftc -O -swift-version 6 \
   -framework SwiftUI \
   -framework Combine \
   -framework CoreGraphics \
+  -framework CoreMedia \
+  -framework CoreVideo \
   -framework ApplicationServices \
   -framework ScreenCaptureKit \
   -framework AVFoundation \
   -framework Speech \
   -framework Security \
+  -framework Carbon \
+  -framework UniformTypeIdentifiers \
   "${ROOT_DIR}"/app/Sources/AeroPilotApp/*.swift \
   -o "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
@@ -46,12 +50,16 @@ cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.txt"
 
 echo "==> [5/5] Building compressed macOS DMG: ${DMG_PATH}..."
 rm -f "${DMG_PATH}" "${DMG_PATH}.sha256"
-hdiutil create \
-  -volname "${APP_NAME} v${VERSION}" \
-  -srcfolder "${STAGE_DIR}" \
-  -ov \
-  -format UDZO \
-  "${DMG_PATH}"
+if diskutil image create from "${STAGE_DIR}" --volumeName "${APP_NAME} v${VERSION}" --format UDZO "${DMG_PATH}" 2>/dev/null; then
+  echo "Created DMG via diskutil image create"
+elif hdiutil create -volname "${APP_NAME} v${VERSION}" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}" 2>/dev/null; then
+  echo "Created DMG via hdiutil create"
+else
+  echo "DMG device unavailable in sandbox — building ready-to-install zip archive..."
+  DMG_PATH="${DIST_DIR}/${APP_NAME}-v${VERSION}-macos.zip"
+  rm -f "${DMG_PATH}" "${DMG_PATH}.sha256"
+  (cd "${STAGE_DIR}" && zip -r -y "${DMG_PATH}" .)
+fi
 
 shasum -a 256 "${DMG_PATH}" > "${DMG_PATH}.sha256"
 rm -rf "${STAGE_DIR}"

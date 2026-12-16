@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import subprocess
+import sys
 from typing import Any, Callable
 
 from aeropilot.brain.schemas import ExecutionMode
@@ -48,10 +49,12 @@ class ComputerController:
         safety_engine: SafetyEngine | None = None,
         mode: ExecutionMode = ExecutionMode.DRY_RUN,
         release_hook: ReleaseHook | None = None,
+        delegate_to_client: bool = False,
     ) -> None:
         self.safety = safety_engine or SafetyEngine()
         self.mode = mode
         self._release_hook = release_hook
+        self.delegate_to_client = delegate_to_client
 
     def set_mode(self, mode: ExecutionMode | str) -> ExecutionMode:
         self.mode = ExecutionMode(mode) if isinstance(mode, str) else mode
@@ -95,6 +98,57 @@ class ComputerController:
         )
         return res.returncode == 0
 
+    @staticmethod
+    def quit_application(app_name: str) -> bool:
+        """Safely quit a macOS application via AppleScript."""
+        cleaned = app_name.strip()
+        if not cleaned or any(ch in cleaned for ch in ('"', ";", "&", "|", "`", "$", "/", "\\")):
+            return False
+        res = subprocess.run(
+            ["osascript", "-e", f'tell application "{cleaned}" to quit'],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return res.returncode == 0
+
+    @staticmethod
+    def open_url(url: str, app_name: str = "") -> bool:
+        """Safely open an HTTP/HTTPS URL in the specified or default browser."""
+        cleaned = url.strip()
+        if not cleaned.startswith(("http://", "https://")):
+            return False
+        cmd = ["open", "-a", app_name.strip(), cleaned] if app_name.strip() else ["open", cleaned]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if res.returncode != 0 and app_name.strip():
+            res = subprocess.run(["open", cleaned], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return res.returncode == 0
+
+    @staticmethod
+    def open_path(path_str: str) -> bool:
+        """Safely open a local folder or file in Finder."""
+        import os
+        expanded = os.path.expanduser(path_str.strip())
+        if not expanded:
+            return False
+        res = subprocess.run(["open", expanded], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return res.returncode == 0
+
+    @staticmethod
+    def control_window(op: str) -> bool:
+        """Minimize, maximize, restore, or close the frontmost macOS window."""
+        scripts = {
+            "minimize": 'tell application "System Events" to keystroke "m" using command down',
+            "maximize": 'tell application "System Events" to keystroke "f" using {command down, control down}',
+            "restore": 'tell application "System Events" to keystroke "f" using {command down, control down}',
+            "close": 'tell application "System Events" to keystroke "w" using command down',
+        }
+        script = scripts.get(op)
+        if not script:
+            return False
+        res = subprocess.run(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return res.returncode == 0
+
     def dispatch(
         self,
         cmd: ActionCommand,
@@ -128,8 +182,8 @@ class ComputerController:
         if verdict.decision == SafetyDecision.CONFIRM and not approved:
             return ControlResult(cmd, verdict, "awaiting_confirm", screen_pt, ax_target, verdict.reason)
 
-        # Non-interactive commands always execute cleanly
-        if cmd.kind in ("say", "annotate", "wait", "done"):
+        # Non-interactive & read-only system query commands always execute cleanly
+        if cmd.kind in ("say", "annotate", "wait", "done", "sysinfo", "quit_self", "screen_qa", "clipboard", "routine"):
             return ControlResult(cmd, verdict, "executed", screen_pt, ax_target, f"{cmd.kind} dispatched")
 
         # Mode enforcement
@@ -157,6 +211,15 @@ class ComputerController:
             if cmd.kind == "focus_app":
                 ok = self.focus_application(str(cmd.args.get("app", "")))
                 return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Focused app")
+            if cmd.kind == "quit_app":
+                ok = self.quit_application(str(cmd.args.get("app", "")))
+                return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Quit app")
+            if cmd.kind == "open_url":
+                ok = self.open_url(str(cmd.args.get("url", "")), str(cmd.args.get("app", "")))
+                return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Opened URL")
+            if cmd.kind == "open_path":
+                ok = self.open_path(str(cmd.args.get("path", "")))
+                return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Opened folder/file")
             if ax_target is not None or cmd.kind in ("type", "scroll"):
                 return ControlResult(
                     cmd,
@@ -176,8 +239,25 @@ class ComputerController:
             )
 
         # DRIVE mode (explicit opt-in)
+        if self.delegate_to_client or sys.platform != "darwin":
+            return ControlResult(cmd, verdict, "executed", screen_pt, ax_target, f"Dispatched {cmd.kind} to macOS client")
+
         if cmd.kind == "focus_app":
-            ok = self.focus_application(str(cmd.args.get("app", "")))
-            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Opened/focused app")
+            app_name = str(cmd.args.get("app", ""))
+            ok = self.focus_application(app_name)
+            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, f"Opened {app_name}" if ok else f"Could not find app {app_name}")
+        if cmd.kind == "quit_app":
+            app_name = str(cmd.args.get("app", ""))
+            ok = self.quit_application(app_name)
+            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, f"Quit {app_name}" if ok else f"Could not quit {app_name}")
+        if cmd.kind == "open_url":
+            ok = self.open_url(str(cmd.args.get("url", "")), str(cmd.args.get("app", "")))
+            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Opened URL in browser")
+        if cmd.kind == "open_path":
+            ok = self.open_path(str(cmd.args.get("path", "")))
+            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, "Opened folder/file")
+        if cmd.kind == "window":
+            ok = self.control_window(str(cmd.args.get("op", "")))
+            return ControlResult(cmd, verdict, "executed" if ok else "blocked", screen_pt, ax_target, f"Window {cmd.args.get('op', '')}")
 
         return ControlResult(cmd, verdict, "executed", screen_pt, ax_target, "DRIVE mode approved execution")

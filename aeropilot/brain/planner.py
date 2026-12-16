@@ -300,10 +300,25 @@ class AgentBrain:
             frame_t = self.clock.now()
             request_t = self.clock.now()
             turn_cmds: list[str] = []
+            ax_lines = self.elements.current.format_for_prompt(max_items=60) if self.elements.current else []
+            ax_summary = "\n".join(ax_lines)
             try:
-                for chunk in self.provider.stream_plan(
-                    goal, self.latest_frame, mode=active_mode, history=self.history
-                ):
+                try:
+                    plan_stream = self.provider.stream_plan(
+                        goal,
+                        self.latest_frame,
+                        mode=active_mode,
+                        history=self.history,
+                        ax_summary=ax_summary,
+                    )
+                except TypeError:
+                    plan_stream = self.provider.stream_plan(
+                        goal,
+                        self.latest_frame,
+                        mode=active_mode,
+                        history=self.history,
+                    )
+                for chunk in plan_stream:
                     if self._emergency_stop.is_set() or self.tasks.is_cancelled(task.task_id):
                         self.tasks.update_state(task.task_id, TaskState.CANCELLED, summary="Interrupted by user")
                         return
@@ -364,11 +379,12 @@ class AgentBrain:
                         approved=approved,
                     )
                     disp_t = self.clock.now()
+                    turn_cmds.append(cmd.raw_line)
                     timing = ActionTiming(
                         cmd_id=f"{task.task_id}_{step_idx}",
                         turn=1,
                         index=step_idx,
-                        command=cmd.raw,
+                        command=cmd.raw_line,
                         frame_t=frame_t,
                         request_t=request_t,
                         line_start_t=line_t,
@@ -391,12 +407,28 @@ class AgentBrain:
 
                 self._recent_commands = turn_cmds[-10:]
                 self.history.append({"role": "user", "content": goal})
+                say_texts = [
+                    line[4:].strip().strip('"').strip("'")
+                    for line in turn_cmds
+                    if line.startswith("say ") and line[4:].strip()
+                ]
+                done_texts = [
+                    line[5:].strip().strip('"').strip("'")
+                    for line in turn_cmds
+                    if line.startswith("done ") and line[5:].strip()
+                ]
+                if say_texts:
+                    summary_text = " ".join(say_texts)
+                elif done_texts:
+                    summary_text = " ".join(done_texts)
+                else:
+                    summary_text = f"Completed {step_idx} step(s) in {active_mode} mode"
                 self.tasks.update_state(
                     task.task_id,
                     TaskState.COMPLETED,
                     progress=1.0,
                     steps_completed=step_idx,
-                    summary=f"Completed {step_idx} step(s) in {active_mode} mode",
+                    summary=summary_text,
                 )
             except Exception as exc:
                 self.tasks.update_state(task.task_id, TaskState.FAILED, error=str(exc))
