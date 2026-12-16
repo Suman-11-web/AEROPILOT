@@ -227,9 +227,14 @@ final class AeroAppState: ObservableObject {
     }
 
     func refreshPermissions() {
-        hasScreenPermission = CGPreflightScreenCaptureAccess()
+        let preflight = CGPreflightScreenCaptureAccess()
+        if preflight { hasScreenPermission = true }
         hasAccessibilityPermission = AXIsProcessTrusted()
         hasMicPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        Task { @MainActor [weak self] in
+            let live = await ScreenStreamer.verifyLivePermission()
+            self?.hasScreenPermission = live
+        }
     }
 
     func openSystemPrivacyPane(_ anchor: String) {
@@ -258,17 +263,22 @@ final class AeroAppState: ObservableObject {
             statusLabel = "Idle"
             log("INFO", "Stopped ScreenCaptureKit frame stream")
         } else {
-            refreshPermissions()
-            if !hasScreenPermission {
-                log("WARN", "Screen Recording permission required — opening System Settings")
-                openSystemPrivacyPane("Privacy_ScreenCapture")
-                return
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let allowed = await ScreenStreamer.verifyLivePermission()
+                self.hasScreenPermission = allowed
+                if !allowed {
+                    ScreenStreamer.requestScreenRecordingPermission()
+                    self.log("WARN", "Screen Recording denied by macOS TCC — remove duplicate AeroPilot rows in System Settings and re-add this app")
+                    self.openSystemPrivacyPane("Privacy_ScreenCapture")
+                    return
+                }
+                self.screenStreamer.start()
+                self.isStreamingScreen = true
+                self.statusLabel = "Observing"
+                self.agentCursor.setStandby(label: "Watching Screen", accent: AeroPalette.cyan)
+                self.log("INFO", "Started live ScreenCaptureKit stream")
             }
-            screenStreamer.start()
-            isStreamingScreen = true
-            statusLabel = "Observing"
-            agentCursor.setStandby(label: "Watching Screen", accent: AeroPalette.cyan)
-            log("INFO", "Started live ScreenCaptureKit stream")
         }
     }
 

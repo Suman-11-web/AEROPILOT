@@ -36,6 +36,17 @@ final class ScreenStreamer {
         CGPreflightScreenCaptureAccess()
     }
 
+    /// Authoritative macOS ScreenCaptureKit check (unlike CGPreflightScreenCaptureAccess,
+    /// this works reliably even right after toggling permission or with ad-hoc builds).
+    static func verifyLivePermission() async -> Bool {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            return !content.displays.isEmpty
+        } catch {
+            return false
+        }
+    }
+
     static func requestScreenRecordingPermission() {
         _ = CGRequestScreenCaptureAccess()
     }
@@ -63,7 +74,6 @@ final class ScreenStreamer {
     /// Capture a single crisp ScreenCaptureKit JPEG (excluding AeroPilot's own overlays)
     /// and return it as a base64 string for instant Gemini Vision grounding & Screen Q&A.
     func captureSingleFrameBase64() async -> String? {
-        guard Self.hasScreenRecordingPermission() else { return nil }
         do {
             let (jpegData, _, _, _, _, _, _, _) = try await captureJPEGPayload()
             return jpegData.base64EncodedString()
@@ -120,11 +130,6 @@ final class ScreenStreamer {
     }
 
     func captureAndPushFrame(force: Bool = true) async {
-        guard Self.hasScreenRecordingPermission() else {
-            onStatusChange?("Screen Recording permission required")
-            return
-        }
-
         do {
             let (jpegData, targetW, targetH, logicalW, logicalH, scale, activeAppName, activeBundle) = try await captureJPEGPayload()
 
