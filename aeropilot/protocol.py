@@ -1,0 +1,242 @@
+"""Streaming action DSL parser & Retina display coordinate mapper.
+
+Inspired by OpenAI Skydive's low-latency action streaming and Freefall's
+LineParser: the planner emits one command per line, and AeroPilot parses,
+validates, and dispatches each completed line immediately while the LLM is
+still streaming subsequent lines.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import shlex
+from typing import Any
+
+
+@dataclass(frozen=True)
+class DisplayGeometry:
+    """Maps between model image coordinates, normalized 0..1000 coords, and macOS points."""
+
+    logical_width: float = 1440.0
+    logical_height: float = 900.0
+    image_width: int = 1280
+    image_height: int = 800
+    scale_factor: float = 2.0  # Retina 2x default
+    origin_x: float = 0.0
+    origin_y: float = 0.0
+    normalized_coords: bool = True  # True => model emits 0..1000 grid
+
+    def to_screen_point(self, x: float, y: float) -> tuple[float, float]:
+        """Convert model coordinates to macOS global logical screen points."""
+        if self.normalized_coords:
+            nx = max(0.0, min(1000.0, x)) / 1000.0
+            ny = max(0.0, min(1000.0, y)) / 1000.0
+            return (
+                round(self.origin_x + nx * self.logical_width, 2),
+                round(self.origin_y + ny * self.logical_height, 2),
+            )
+        # Image pixel space -> logical screen points
+        sx = self.logical_width / max(1, self.image_width)
+        sy = self.logical_height / max(1, self.image_height)
+        return (
+            round(self.origin_x + x * sx, 2),
+            round(self.origin_y + y * sy, 2),
+        )
+
+
+@dataclass
+class ActionCommand:
+    """A single parsed computer-use or overlay annotation command."""
+
+    kind: str
+    args: dict[str, Any] = field(default_factory=dict)
+    raw_line: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "args": dict(self.args), "raw_line": self.raw_line}
+
+
+VALID_SCROLL_DIRS = {"up", "down", "left", "right"}
+VALID_ANNOTATE_SHAPES = {"circle", "arrow", "box", "text", "clear"}
+
+
+def parse_command_line(line: str) -> ActionCommand | None:
+    """Parse a single DSL line into an ActionCommand, or None if comment/blank/non-command."""
+    cleaned = line.strip()
+    if not cleaned or cleaned.startswith("#") or cleaned.startswith("//") or cleaned.startswith("```"):
+        return None
+
+    # Strip optional markdown bullet prefixes like "- click 500 300"
+    if cleaned.startswith("- "):
+        cleaned = cleaned[2:].strip()
+
+    try:
+        tokens = shlex.split(cleaned)
+    except ValueError:
+        # Fallback if model emitted an unclosed quote
+        tokens = cleaned.split()
+
+    if not tokens:
+        return None
+
+    verb = tokens[0].lower()
+
+    if verb in ("click", "double_click", "right_click", "move"):
+        if len(tokens) < 3:
+            return None
+        try:
+            x, y = float(tokens[1]), float(tokens[2])
+        except ValueError:
+            return None
+        label = " ".join(tokens[3:]) if len(tokens) > 3 else ""
+        return ActionCommand(kind=verb, args={"x": x, "y": y, "label": label}, raw_line=cleaned)
+
+    if verb == "drag":
+        if len(tokens) < 5:
+            return None
+        try:
+            x1, y1, x2, y2 = float(tokens[1]), float(tokens[2]), float(tokens[3]), float(tokens[4])
+        except ValueError:
+            return None
+        return ActionCommand(
+            kind="drag",
+            args={"x1": x1, "y1": y1, "x2": x2, "y2": y2},
+            raw_line=cleaned,
+        )
+
+    if verb == "type":
+        if len(tokens) < 2:
+            return None
+        text = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="type", args={"text": text}, raw_line=cleaned)
+
+    if verb == "press":
+        if len(tokens) < 2:
+            return None
+        return ActionCommand(kind="press", args={"key": tokens[1].lower()}, raw_line=cleaned)
+
+    if verb == "hotkey":
+        if len(tokens) < 2:
+            return None
+        combo = "+".join(t.lower() for t in tokens[1:]) if len(tokens) > 2 else tokens[1].lower()
+        keys = [k.strip() for k in combo.split("+") if k.strip()]
+        return ActionCommand(kind="hotkey", args={"keys": keys, "combo": "+".join(keys)}, raw_line=cleaned)
+
+    if verb == "scroll":
+        if len(tokens) < 2:
+            return None
+        direction = tokens[1].lower()
+        if direction not in VALID_SCROLL_DIRS:
+            return None
+        amount = 3
+        if len(tokens) >= 3:
+            try:
+                amount = int(float(tokens[2]))
+            except ValueError:
+                amount = 3
+        args: dict[str, Any] = {"direction": direction, "amount": amount}
+        if len(tokens) >= 5:
+            try:
+                args["x"] = float(tokens[3])
+                args["y"] = float(tokens[4])
+            except ValueError:
+                pass
+        return ActionCommand(kind="scroll", args=args, raw_line=cleaned)
+
+    if verb == "annotate":
+        if len(tokens) < 2:
+            return None
+        shape = tokens[1].lower()
+        if shape not in VALID_ANNOTATE_SHAPES:
+            return None
+        if shape == "clear":
+            return ActionCommand(kind="annotate", args={"shape": "clear"}, raw_line=cleaned)
+        if shape == "circle" and len(tokens) >= 5:
+            try:
+                x, y, r = float(tokens[2]), float(tokens[3]), float(tokens[4])
+            except ValueError:
+                return None
+            label = " ".join(tokens[5:]) if len(tokens) > 5 else ""
+            return ActionCommand(
+                kind="annotate",
+                args={"shape": "circle", "x": x, "y": y, "radius": r, "label": label},
+                raw_line=cleaned,
+            )
+        if shape in ("arrow", "box") and len(tokens) >= 6:
+            try:
+                x1, y1, x2, y2 = float(tokens[2]), float(tokens[3]), float(tokens[4]), float(tokens[5])
+            except ValueError:
+                return None
+            label = " ".join(tokens[6:]) if len(tokens) > 6 else ""
+            return ActionCommand(
+                kind="annotate",
+                args={"shape": shape, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "label": label},
+                raw_line=cleaned,
+            )
+        if shape == "text" and len(tokens) >= 5:
+            try:
+                x, y = float(tokens[2]), float(tokens[3])
+            except ValueError:
+                return None
+            label = " ".join(tokens[4:])
+            return ActionCommand(
+                kind="annotate",
+                args={"shape": "text", "x": x, "y": y, "label": label},
+                raw_line=cleaned,
+            )
+        return None
+
+    if verb == "say":
+        if len(tokens) < 2:
+            return None
+        message = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="say", args={"message": message}, raw_line=cleaned)
+
+    if verb == "wait":
+        ms = 500
+        if len(tokens) >= 2:
+            try:
+                ms = max(0, int(float(tokens[1])))
+            except ValueError:
+                ms = 500
+        return ActionCommand(kind="wait", args={"ms": ms}, raw_line=cleaned)
+
+    if verb == "done":
+        summary = tokens[1] if len(tokens) == 2 else " ".join(tokens[1:])
+        return ActionCommand(kind="done", args={"summary": summary}, raw_line=cleaned)
+
+    return None
+
+
+class LineParser:
+    """Incremental chunk-to-command streaming parser.
+
+    Feed arbitrary token chunks from an LLM stream via `feed(chunk)`. Every
+    completed newline emits parsed ActionCommands immediately—zero buffering
+    until the full response finishes.
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+
+    def feed(self, chunk: str) -> list[ActionCommand]:
+        """Ingest a streamed text chunk and return any completed ActionCommands."""
+        if not chunk:
+            return []
+        self._buffer += chunk
+        commands: list[ActionCommand] = []
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            cmd = parse_command_line(line)
+            if cmd is not None:
+                commands.append(cmd)
+        return commands
+
+    def flush(self) -> list[ActionCommand]:
+        """Parse any trailing buffered text when the stream terminates."""
+        if not self._buffer.strip():
+            self._buffer = ""
+            return []
+        cmd = parse_command_line(self._buffer)
+        self._buffer = ""
+        return [cmd] if cmd is not None else []

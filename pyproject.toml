@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aeropilot"
+version = "0.1.0"
+description = "AeroPilot — Open-source real-time voice & screen computer-use agent for macOS, inspired by OpenAI Skydive & Freefall."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Suman M" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+vision = ["pillow>=10.0"]
+
+[project.scripts]
+aeropilot = "aeropilot.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aeropilot*"]

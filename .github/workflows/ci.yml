@@ -1,0 +1,40 @@
+name: AeroPilot macOS CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+jobs:
+  test-and-build:
+    name: Python Brain Tests + Swift 6 macOS Build
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check toolchain versions
+        run: |
+          sw_vers
+          swift --version
+          python3 --version
+
+      - name: Run Python Brain automated test suite
+        run: make test
+
+      - name: Run CLI offline demo smoke test
+        run: make demo
+
+      - name: Build native Swift 6 AeroPilot.app
+        run: make build-app
+
+      - name: Verify compiled macOS app binary
+        run: |
+          test -x app/build/AeroPilot.app/Contents/MacOS/AeroPilot
+          file app/build/AeroPilot.app/Contents/MacOS/AeroPilot

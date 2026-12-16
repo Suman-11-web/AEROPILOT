@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Swift / macOS build artifacts
+app/.build/
+app/build/
+dist/
+.DS_Store
