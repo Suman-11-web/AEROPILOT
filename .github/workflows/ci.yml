@@ -34,10 +34,24 @@ jobs:
       - name: Run CLI offline demo smoke test
         run: make demo
 
-      - name: Build native Swift 6 AeroPilot.app
-        run: make build-app
+      - name: Build native Swift 6 AeroPilot.app & macOS DMG
+        run: |
+          chmod +x scripts/build_dmg.sh
+          ./scripts/build_dmg.sh 3.1.0
 
-      - name: Verify compiled macOS app binary
+      - name: Verify compiled macOS app binary & DMG
         run: |
           test -x app/build/AeroPilot.app/Contents/MacOS/AeroPilot
           file app/build/AeroPilot.app/Contents/MacOS/AeroPilot
+          ls -lh dist/
+
+      - name: Upload macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AeroPilot-v3.1.0-macos-dmg
+          path: |
+            dist/AeroPilot-*.dmg
+            dist/AeroPilot-*.dmg.sha256
+            dist/AeroPilot-*.zip
+            dist/AeroPilot-*.zip.sha256
+          if-no-files-found: ignore
