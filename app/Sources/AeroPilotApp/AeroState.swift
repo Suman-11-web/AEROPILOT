@@ -1279,7 +1279,7 @@ final class AeroAppState: ObservableObject {
             return nil
         }
 
-        // 2. Not on Dock — check if the app is installed on this Mac before opening Spotlight
+        // 2. Not on Dock — check if the app is installed anywhere on this Mac (Applications, Chrome Apps, Spotlight mdfind)
         if ExecutorBridge.resolveInstalledApp(named: clean) != nil {
             log("INFO", "\(clean) not in Dock but installed — launching via Spotlight (Cmd+Space)")
             glideCursorIfEnabled(to: spotlightPt, label: "Spotlight → \(clean)", accent: AeroPalette.cyan, clickPulse: true, moveRealMouse: true) {
@@ -1289,13 +1289,14 @@ final class AeroAppState: ObservableObject {
                     }
                 }
             }
-            return nil
+            return "Opened \(clean) via Spotlight."
         }
 
-        // 3. App is NOT installed on this Mac — ask warmly like a friend if they want it opened in the browser!
-        pendingBrowserOfferApp = clean
-        log("INFO", "\(clean) is not installed on this Mac — offering browser fallback")
-        return "Hey, \(clean) isn't installed on your Mac. Would you like me to open \(clean) in your browser instead?"
+        // 3. App is NOT installed on this Mac — open directly in Google Chrome!
+        let url = webURLForMissingApp(clean)
+        log("INFO", "\(clean) is not installed on this Mac — opening in Google Chrome (\(url))")
+        ExecutorBridge.openURL(url, inBrowserNamed: "Google Chrome") { _, _ in }
+        return "\(clean) isn't installed as an app on your Mac, so I opened it in Chrome."
     }
 
     // MARK: - 3-Tier Skydive Element Locator (Tier 1: Non-AeroPilot AX -> Tier 2: Apple Vision OCR -> Tier 3: /api/vision/locate)
@@ -1478,9 +1479,17 @@ final class AeroAppState: ObservableObject {
         latestAnswer = error
         statusLabel = isStreamingScreen ? "Observing" : "Listening"
         log("ERROR", error)
-        let friendly = error.lowercased().contains("offline") || error.lowercased().contains("unreachable")
-            ? "Sorry, I couldn't reach the AeroPilot brain right now. Please try again in a moment."
-            : "Sorry, I hit a quick snag with that. Let's try again."
+        let low = error.lowercased()
+        let friendly: String
+        if low.contains("offline") || low.contains("unreachable") {
+            friendly = "I couldn't reach the AeroPilot brain right now. Check Local Brain status in Studio."
+        } else if low.contains("api_key") || low.contains("api key") {
+            friendly = "Your Gemini API key is missing or invalid. Please check AI and Models in Studio."
+        } else if low.contains("429") || low.contains("quota") || low.contains("resource_exhausted") {
+            friendly = "Gemini is temporarily rate-limited. Please wait a few seconds and try again."
+        } else {
+            friendly = String(error.prefix(160))
+        }
         if speakReplies {
             speakAloud(friendly)
         } else {

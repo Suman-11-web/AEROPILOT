@@ -111,6 +111,8 @@ _APP_DIRS = (
     "/System/Applications",
     "/System/Applications/Utilities",
     os.path.expanduser("~/Applications"),
+    os.path.expanduser("~/Applications/Chrome Apps.localized"),
+    os.path.expanduser("~/Applications/Safari Apps"),
 )
 
 
@@ -679,7 +681,26 @@ def match_instant_command(
             summary=f"Pressed {mod.upper()}+{key.upper()}",
         )
 
-    # Open folder, desktop app (PRIORITY 1!), or web-only site (FALLBACK ONLY!)
+    # Open YouTube and search directly: "open youtube and search python" / "play lofi on youtube"
+    m_yt_open = re.match(
+        r"^(?:(?:open|launch)\s+youtube\s+(?:and\s+)?(?:search(?:\s+for)?|play)\s+(.+)|(?:youtube\s+search(?:\s+for)?|play)\s+(.+?)(?:\s+on\s+youtube)?)$",
+        cleaned,
+        re.I,
+    )
+    if m_yt_open and ("youtube" in cleaned.lower()):
+        yt_q = (m_yt_open.group(1) or m_yt_open.group(2) or "").strip()
+        if yt_q:
+            yt_url = f"https://www.youtube.com/results?search_query={quote_plus(yt_q)}"
+            return InstantIntent(
+                kind="open_youtube_search",
+                commands=[
+                    f'open_url "{yt_url}" "Google Chrome"',
+                    f'say "Searching YouTube for {yt_q}."',
+                ],
+                summary=f"Searching YouTube for {yt_q}.",
+            )
+
+    # Open folder, desktop app via Dock/Spotlight (PRIORITY 1!), or explicit web URL (FALLBACK ONLY!)
     m_open = _OPEN_APP_RE.match(cleaned)
     if m_open:
         raw_target = m_open.group(1).strip()
@@ -692,36 +713,21 @@ def match_instant_command(
                 commands=[f'open_path "{path}"', f'say "Opened {raw_target}."'],
                 summary=f"Opened {raw_target}.",
             )
-        # 2. Installed macOS desktop application ALWAYS takes precedence over web URLs!
-        installed = find_installed_mac_app(raw_target)
-        if installed:
-            return InstantIntent(
-                kind="open_app",
-                commands=[f'focus_app "{installed}"', f'say "Opened {installed}."'],
-                summary=f"Opened {installed}.",
-            )
-        # 3. Known desktop app alias (even when brain runs on AWS EC2 Linux!)
-        if low in APP_ALIASES:
-            app_name = APP_ALIASES[low]
-            return InstantIntent(
-                kind="open_app",
-                commands=[f'focus_app "{app_name}"', f'say "Opened {app_name}."'],
-                summary=f"Opened {app_name}.",
-            )
-        # 4. Explicit web-only sites (instagram, youtube, github, whatsapp web, etc.)
-        if low in SITE_URLS:
-            url = SITE_URLS[low]
+        # 2. Explicit web URLs (with a dot like github.com) or explicit "<name> web"
+        if low.endswith(" web") or ("." in raw_target and " " not in raw_target and low not in APP_ALIASES):
+            url = _build_url_for_query(raw_target, force_search=False)
             return InstantIntent(
                 kind="open_site",
-                commands=[f'open_url "{url}"', f'say "Opening {raw_target}."'],
-                summary=f"Opening {raw_target}.",
+                commands=[f'open_url "{url}" "Google Chrome"', f'say "Opening {raw_target} in Chrome."'],
+                summary=f"Opening {raw_target} in Chrome.",
             )
-        # 5. Default: treat as desktop application name
+        # 3. Always try native macOS Dock -> Spotlight -> Installed App first!
+        # If not installed on the Mac, AeroState's performHumanAppLaunch automatically falls back to Chrome.
         app_name = resolve_app_name(raw_target)
         return InstantIntent(
             kind="open_app",
-            commands=[f'focus_app "{app_name}"', f'say "Opened {app_name}."'],
-            summary=f"Opened {app_name}.",
+            commands=[f'focus_app "{app_name}"'],
+            summary=f"Opening {app_name}.",
         )
 
     # Smart click by UI element label: "click compose", "click the send button", "tap sign in"

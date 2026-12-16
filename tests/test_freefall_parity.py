@@ -502,6 +502,18 @@ class TestFreefallParity(unittest.TestCase):
         self.assertIn('fill_field "Subject" "Hello"', m_comp.commands)
         self.assertIn('fill_field "Message Body" "Meeting at 5"', m_comp.commands)
 
+        # 4. Spotlight-first app launch (even for Instagram/YouTube) + YouTube direct search
+        m_ig_app = match_instant_command("open instagram")
+        self.assertIsNotNone(m_ig_app)
+        assert m_ig_app is not None
+        self.assertEqual(m_ig_app.kind, "open_app")
+        self.assertIn('focus_app "instagram"', [c.lower() for c in m_ig_app.commands])
+
+        m_yt_open_search = match_instant_command("open youtube and search python")
+        self.assertIsNotNone(m_yt_open_search)
+        assert m_yt_open_search is not None
+        self.assertTrue(any("youtube.com/results?search_query=python" in c for c in m_yt_open_search.commands))
+
         # SafetyGate allows safe search/fill and blocks destructive shell payloads
         gate = SafetyGate(confirmations_enabled=True)
         safe_s = parse_command_line('search_in_app "python"')

@@ -300,6 +300,7 @@ class AgentBrain:
             frame_t = self.clock.now()
             request_t = self.clock.now()
             turn_cmds: list[str] = []
+            raw_chunks: list[str] = []
             ax_lines = self.elements.latest.format_for_prompt(max_items=60) if self.elements.latest else []
             ax_summary = "\n".join(ax_lines)
             try:
@@ -322,6 +323,7 @@ class AgentBrain:
                     if self._emergency_stop.is_set() or self.tasks.is_cancelled(task.task_id):
                         self.tasks.update_state(task.task_id, TaskState.CANCELLED, summary="Interrupted by user")
                         return
+                    raw_chunks.append(chunk)
                     line_t = self.clock.now()
                     for cmd in parser.feed(chunk):
                         step_idx += 1
@@ -404,6 +406,24 @@ class AgentBrain:
                         timings=timing,
                     )
                     yield res
+
+                # If the model answered conversationally in plain text without DSL prefixes, emit a say command cleanly.
+                if step_idx == 0:
+                    plain_reply = " ".join("".join(raw_chunks).replace("```", "").split()).strip()
+                    if plain_reply:
+                        safe_reply = plain_reply.replace('"', "'")[:600]
+                        say_cmd = parse_command_line(f'say "{safe_reply}"')
+                        if say_cmd is not None:
+                            step_idx = 1
+                            turn_cmds.append(say_cmd.raw_line)
+                            res = self.controller.dispatch(
+                                say_cmd,
+                                frame=self.latest_frame,
+                                ax_elements=self.latest_ax_tree,
+                                mode_override=active_mode,
+                                approved=approved,
+                            )
+                            yield res
 
                 self._recent_commands = turn_cmds[-10:]
                 self.history.append({"role": "user", "content": goal})

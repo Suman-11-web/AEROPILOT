@@ -61,11 +61,13 @@ final class ExecutorBridge {
         "/Applications/Utilities",
         "/System/Applications",
         "/System/Applications/Utilities",
-        FileManager.default.homeDirectoryForCurrentUser.path + "/Applications"
+        FileManager.default.homeDirectoryForCurrentUser.path + "/Applications",
+        FileManager.default.homeDirectoryForCurrentUser.path + "/Applications/Chrome Apps.localized",
+        FileManager.default.homeDirectoryForCurrentUser.path + "/Applications/Safari Apps"
     ]
 
     /// Resolve a spoken/typed desktop app name to its installed `.app` bundle URL on this Mac.
-    /// Matches filename, CFBundleDisplayName, CFBundleName, bundleIdentifier, or running apps.
+    /// Matches filename, CFBundleDisplayName, CFBundleName, bundleIdentifier, running apps, or Spotlight mdfind.
     static func resolveInstalledApp(named rawName: String) -> URL? {
         let query = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return nil }
@@ -82,7 +84,7 @@ final class ExecutorBridge {
             }
         }
 
-        // 2. Scan standard macOS Applications directories (exact filename or Info.plist match)
+        // 2. Scan standard macOS Applications directories (including Chrome/Safari Web Apps)
         let fm = FileManager.default
         var fuzzyMatch: URL?
         for dir in appDirectories {
@@ -107,7 +109,25 @@ final class ExecutorBridge {
                 }
             }
         }
-        return fuzzyMatch
+        if let fuzzyMatch { return fuzzyMatch }
+
+        // 3. Spotlight mdfind fallback (catches PWAs, nested apps, Homebrew Casks, etc.)
+        let safeQuery = query.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\"", with: "")
+        let (st, out) = runProcess("/usr/bin/mdfind", args: [
+            "kMDItemContentType == 'com.apple.application-bundle' && kMDItemDisplayName == '*\(safeQuery)*'cd"
+        ])
+        if st == 0 {
+            let paths = out.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { $0.hasSuffix(".app") && FileManager.default.fileExists(atPath: $0) }
+            if let exact = paths.first(where: { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased() == low }) {
+                return URL(fileURLWithPath: exact)
+            }
+            if let first = paths.first {
+                return URL(fileURLWithPath: first)
+            }
+        }
+        return nil
     }
 
     /// Recursively locate an app's exact bottom-Dock icon center via AXUIElement
@@ -504,6 +524,7 @@ final class ExecutorBridge {
 
     static func targetApplication(named rawName: String? = nil) -> NSRunningApplication? {
         let myBundle = Bundle.main.bundleIdentifier ?? "in.thesuman.aeropilot"
+        let myPID = ProcessInfo.processInfo.processIdentifier
         if let raw = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             let low = raw.lowercased()
             let compact = low.replacingOccurrences(of: " ", with: "")
@@ -522,7 +543,27 @@ final class ExecutorBridge {
         if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != myBundle {
             return front
         }
+        // True front-to-back macOS WindowServer Z-order (never falls back to Finder with 0 windows!)
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for info in list {
+                let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+                guard layer == 0 else { continue }
+                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != myPID else { continue }
+                if let bounds = info[kCGWindowBounds as String] as? [String: Any] {
+                    let w = (bounds["Width"] as? Double) ?? 0
+                    let h = (bounds["Height"] as? Double) ?? 0
+                    if w < 120 || h < 80 { continue }
+                }
+                if let app = NSRunningApplication(processIdentifier: pid),
+                   app.activationPolicy == .regular,
+                   app.bundleIdentifier != myBundle {
+                    return app
+                }
+            }
+        }
         return NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular && !$0.isHidden && $0.bundleIdentifier != myBundle && $0.bundleIdentifier != "com.apple.finder"
+        } ?? NSWorkspace.shared.runningApplications.first {
             $0.activationPolicy == .regular && !$0.isHidden && $0.bundleIdentifier != myBundle
         }
     }
@@ -674,7 +715,20 @@ final class ExecutorBridge {
                 let r1 = AXValueCreate(.cgPoint, &pos).map { AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, $0) } ?? .failure
                 let r2 = AXValueCreate(.cgSize, &sz).map { AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, $0) } ?? .failure
                 _ = AXValueCreate(.cgPoint, &pos).map { AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, $0) }
-                axMoved = (r1 == .success || r2 == .success)
+                // Verify actual resulting position/size — some apps return .success without moving!
+                var actualPos = CGPoint.zero
+                var actualSz = CGSize.zero
+                var pRef: CFTypeRef?
+                var sRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &pRef) == .success, let pv = pRef {
+                    AXValueGetValue(pv as! AXValue, .cgPoint, &actualPos)
+                }
+                if AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sRef) == .success, let sv = sRef {
+                    AXValueGetValue(sv as! AXValue, .cgSize, &actualSz)
+                }
+                let posClose = abs(actualPos.x - rect.origin.x) < 60 && abs(actualPos.y - rect.origin.y) < 60
+                let sizeClose = abs(actualSz.width - rect.width) < 120 && abs(actualSz.height - rect.height) < 120
+                axMoved = (r1 == .success || r2 == .success) && (posClose || sizeClose)
             }
         }
 
@@ -696,6 +750,7 @@ final class ExecutorBridge {
             on error
                 tell application "System Events"
                     tell process "\(safe)"
+                        set frontmost to true
                         set position of window 1 to {\(x1), \(y1)}
                         set size of window 1 to {\(w), \(h)}
                     end tell
@@ -786,13 +841,25 @@ final class ExecutorBridge {
             }
         }
 
-        // Fallback: activate target app cleanly, wait for focus, then invoke AppleScript or hotkey
+        // Fallback: AppleScript miniaturize / System Events AXMinimizeButton / Cmd+M
         app.activate(options: [])
         usleep(120_000)
         let safe = resolvedName.replacingOccurrences(of: "\"", with: "")
         switch lowerOp {
         case "minimize":
-            let (st, _) = runProcess("/usr/bin/osascript", args: ["-e", "tell application \"\(safe)\" to set miniaturized of front window to true"])
+            let minScript = """
+            try
+                tell application "\(safe)" to set miniaturized of front window to true
+            on error
+                tell application "System Events"
+                    tell process "\(safe)"
+                        set frontmost to true
+                        click (first button of window 1 whose subrole is "AXMinimizeButton")
+                    end tell
+                end tell
+            end try
+            """
+            let (st, _) = runProcess("/usr/bin/osascript", args: ["-e", minScript])
             if st != 0 { hotkey(["cmd", "m"]) }
             return (true, "Minimized \(resolvedName).")
         case "close":
@@ -805,6 +872,47 @@ final class ExecutorBridge {
 
     // MARK: - In-App Search & Smart Form/Email Field Filling
 
+    /// If the active browser tab is already on YouTube, navigate that EXACT SAME tab to YouTube search results.
+    private static func trySearchSameYouTubeTab(appName: String, query: String) -> Bool {
+        let low = appName.lowercased()
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let ytSearchURL = "https://www.youtube.com/results?search_query=\(encoded)"
+        if low.contains("chrome") || low.contains("brave") || low.contains("arc") {
+            let safeApp = appName.replacingOccurrences(of: "\"", with: "")
+            let script = """
+            tell application "\(safeApp)"
+                if (count of windows) > 0 then
+                    set curURL to URL of active tab of front window
+                    if curURL contains "youtube.com" then
+                        set URL of active tab of front window to "\(ytSearchURL)"
+                        return "OK"
+                    end if
+                end if
+            end tell
+            return "NO"
+            """
+            let (st, out) = runProcess("/usr/bin/osascript", args: ["-e", script])
+            return st == 0 && out.contains("OK")
+        }
+        if low.contains("safari") {
+            let script = """
+            tell application "Safari"
+                if (count of documents) > 0 then
+                    set curURL to URL of current tab of front window
+                    if curURL contains "youtube.com" then
+                        set URL of current tab of front window to "\(ytSearchURL)"
+                        return "OK"
+                    end if
+                end if
+            end tell
+            return "NO"
+            """
+            let (st, out) = runProcess("/usr/bin/osascript", args: ["-e", script])
+            return st == 0 && out.contains("OK")
+        }
+        return false
+    }
+
     /// Search directly inside the currently active app/window (e.g. YouTube in Chrome/Safari, Mail, Finder, Notes, VS Code).
     static func searchInActiveApp(query: String, screenFrame: NSRect, cgImage: CGImage?) -> (Bool, String, CGPoint?) {
         let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -814,6 +922,11 @@ final class ExecutorBridge {
         }
         let appName = app.localizedName ?? "active app"
         enableWebAccessibility(for: app.processIdentifier)
+
+        // Tier 0: Exact same-tab YouTube search when YouTube is already open in Chrome/Safari/Arc/Brave!
+        if trySearchSameYouTubeTab(appName: appName, query: cleanQuery) {
+            return (true, "Searched YouTube for \(cleanQuery).", nil)
+        }
 
         // Tier 1: Find an AXSearchField or search-labeled AXTextField/AXComboBox inside the active app
         if let hit = findInputElement(matchingAliases: ["search", "search box", "search field", "find"], preferSearchRole: true) {
